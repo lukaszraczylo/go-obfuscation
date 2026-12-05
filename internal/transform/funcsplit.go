@@ -180,9 +180,7 @@ func splitFunctionBody(funcSig string, bodyLines []string, closingBrace string, 
 	}
 
 	// Emit hoisted variables
-	for _, v := range hoistedVars {
-		result = append(result, v)
-	}
+	result = append(result, hoistedVars...)
 
 	// Build state machine
 	stateVar := stringcrypt.RandomIdent("_sf", 4)

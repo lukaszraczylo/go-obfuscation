@@ -6,10 +6,18 @@ import (
 )
 
 const (
-	offsetofDR0 = 6 * 8  // offsetof(struct user, u_debugreg[0])
+	//lint:ignore U1000 alternate hardware-breakpoint probe, kept for the Check path
+	offsetofDR0 = 6 * 8 // offsetof(struct user, u_debugreg[0])
+	//lint:ignore U1000 alternate hardware-breakpoint probe, kept for the Check path
 	offsetofDR7 = 13 * 8 // offsetof(struct user, u_debugreg[7])
+
+	// ptracePeekUser is PTRACE_PEEKUSER, which the syscall package dropped in
+	// Go 1.27.
+	//lint:ignore U1000 alternate hardware-breakpoint probe, kept for the Check path
+	ptracePeekUser = 3
 )
 
+//lint:ignore U1000 alternate hardware-breakpoint probe, kept for the Check path
 func checkHardwareBreakpoints() bool {
 	pid, _, _ := syscall.RawSyscall(syscall.SYS_FORK, 0, 0, 0)
 
@@ -17,13 +25,13 @@ func checkHardwareBreakpoints() bool {
 		// Child: attach to parent, read debug registers, report via exit code
 		syscall.RawSyscall(syscall.SYS_PTRACE, uintptr(syscall.PTRACE_ATTACH), uintptr(syscall.Getppid()), 0)
 		var status syscall.WaitStatus
-		syscall.RawSyscall(syscall.SYS_WAIT4, uintptr(syscall.Getppid()), uintptr(unsafe.Pointer(&status)), 0, 0)
+		syscall.RawSyscall6(syscall.SYS_WAIT4, uintptr(syscall.Getppid()), uintptr(unsafe.Pointer(&status)), 0, 0, 0, 0)
 
 		detected := false
 		for i := 0; i < 4; i++ {
 			drVal, _, _ := syscall.RawSyscall6(
 				syscall.SYS_PTRACE,
-				uintptr(syscall.PTRACE_PEEKUSER),
+				uintptr(ptracePeekUser),
 				uintptr(syscall.Getppid()),
 				uintptr(offsetofDR0+i*8),
 				0, 0, 0,
@@ -37,7 +45,7 @@ func checkHardwareBreakpoints() bool {
 		if !detected {
 			dr7, _, _ := syscall.RawSyscall6(
 				syscall.SYS_PTRACE,
-				uintptr(syscall.PTRACE_PEEKUSER),
+				uintptr(ptracePeekUser),
 				uintptr(syscall.Getppid()),
 				uintptr(offsetofDR7),
 				0, 0, 0,
@@ -60,6 +68,6 @@ func checkHardwareBreakpoints() bool {
 
 	// Parent: wait for child result
 	var status syscall.WaitStatus
-	syscall.RawSyscall(syscall.SYS_WAIT4, pid, uintptr(unsafe.Pointer(&status)), 0, 0)
+	syscall.RawSyscall6(syscall.SYS_WAIT4, pid, uintptr(unsafe.Pointer(&status)), 0, 0, 0, 0)
 	return status.ExitStatus() == 1
 }

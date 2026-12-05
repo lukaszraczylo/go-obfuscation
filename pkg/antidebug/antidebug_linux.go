@@ -5,7 +5,6 @@ package antidebug
 import (
 	"fmt"
 	"os"
-	"runtime"
 	"time"
 )
 

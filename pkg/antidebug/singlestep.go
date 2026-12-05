@@ -21,21 +21,26 @@ func InstallSingleStepDetector() error {
 	if ssStop != nil {
 		return nil
 	}
-	ssStop = make(chan struct{})
-	ssChannel = make(chan os.Signal, 16)
-	signal.Notify(ssChannel, syscall.SIGTRAP)
+	// The goroutine reads its own copies of the channels: Uninstall sets the
+	// package variables to nil under ssMu, which would race with a goroutine
+	// selecting on them directly.
+	stop := make(chan struct{})
+	channel := make(chan os.Signal, 16)
+	ssStop = stop
+	ssChannel = channel
+	signal.Notify(channel, syscall.SIGTRAP)
 	go func() {
 		t := time.NewTicker(time.Second)
 		defer t.Stop()
 		for {
 			select {
-			case <-ssStop:
+			case <-stop:
 				return
 			case <-t.C:
 				ssMu.Lock()
 				ssCount = 0
 				ssMu.Unlock()
-			case <-ssChannel:
+			case <-channel:
 				ssMu.Lock()
 				ssCount++
 				ssMu.Unlock()

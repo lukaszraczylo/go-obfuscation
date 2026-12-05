@@ -77,6 +77,7 @@ func New(config Config) *Transformer {
 	}
 }
 
+//lint:ignore U1000 kept by the transform refactor, not wired into a pass yet
 type stringReplacement struct {
 	start    int
 	end      int
@@ -407,6 +408,7 @@ func encryptEntryGCM(plaintext string, key [32]byte, iv [16]byte) strenc.Entry {
 	return strenc.Entry{Ciphertext: ct, IV: iv}
 }
 
+//lint:ignore U1000 kept by the transform refactor, not wired into a pass yet
 func writeHexLiteral(sb *strings.Builder, data []byte) {
 	sb.WriteString("[]byte{")
 	for i, b := range data {
@@ -588,6 +590,7 @@ func isValidIdent(s string) bool {
 	return true
 }
 
+//lint:ignore U1000 kept by the transform refactor, not wired into a pass yet
 func getIndent(line string) string {
 	indent := ""
 	for _, c := range line {
@@ -874,9 +877,7 @@ func flattenFunctionBody(funcLines []string) []string {
 			}
 		}
 	}
-	for _, v := range hoistedVars {
-		result = append(result, v)
-	}
+	result = append(result, hoistedVars...)
 
 	stateVar := stringcrypt.RandomIdent("_st", 4)
 	result = append(result, "\t"+stateVar+" := 0")
@@ -930,7 +931,7 @@ func (t *Transformer) generateFalseExpression() string {
 	case 0:
 		return fmt.Sprintf("(%d - %d) < 0", a, a)
 	case 1:
-		return fmt.Sprintf("func() bool { return 1 < 0 }()")
+		return "func() bool { return 1 < 0 }()"
 	case 2:
 		return fmt.Sprintf("func() bool { var _x = %d; return _x > _x }()", a)
 	case 3:
@@ -1227,9 +1228,7 @@ func (t *Transformer) buildSplicedFunction(funcSig string, bodyLines []string) [
 		stmts = append(stmts, bt)
 	}
 
-	for _, v := range hoistedVars {
-		result = append(result, v)
-	}
+	result = append(result, hoistedVars...)
 
 	stateVar := stringcrypt.RandomIdent("_sp", 4)
 	result = append(result, "\t"+stateVar+" := 0")

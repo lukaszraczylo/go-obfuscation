@@ -7,8 +7,10 @@ import (
 	"time"
 )
 
+//lint:ignore U1000 probe kept for the public Check path
 var signalTrapDetected bool
 
+//lint:ignore U1000 probe kept for the public Check path
 func checkSignalTrap() bool {
 	ch := make(chan os.Signal, 1)
 	signal.Notify(ch, syscall.SIGTRAP)

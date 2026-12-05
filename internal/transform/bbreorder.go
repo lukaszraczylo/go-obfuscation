@@ -21,6 +21,7 @@ var (
 	bbrElseIfPattern = regexp.MustCompile(`^(\s*)\}\s*else\s+if\s+(.+?)\s*\{`)
 
 	// Matches switch statements
+	//lint:ignore U1000 kept by the transform refactor, not wired into a pass yet
 	bbrSwitchPattern = regexp.MustCompile(`^(\s*)switch\s+(.+?)\s*\{`)
 )
 
@@ -37,7 +38,7 @@ func ReorderBasicBlocks(src string) string {
 
 		if isFuncDecl(trimmed) {
 			funcLines := collectFuncBody(lines, i)
-			if funcLines != nil && len(funcLines) >= 12 {
+			if len(funcLines) >= 12 {
 				reordered := reorderFuncBlocks(funcLines, rng)
 				result = append(result, reordered...)
 				i += len(funcLines)
@@ -157,15 +158,11 @@ func swapIfElse(lines []string, rng *rand.Rand) []string {
 		result = append(result, indent+"if "+negCond+" {")
 		// The else body contents (skip the "else {" line and closing "}")
 		elseContents := elseBody[1 : len(elseBody)-1]
-		for _, line := range elseContents {
-			result = append(result, line)
-		}
+		result = append(result, elseContents...)
 		result = append(result, indent+"} else {")
 		// The if body contents (skip the "if ... {" line and closing "}")
 		ifContents := ifBody[1 : len(ifBody)-1]
-		for _, line := range ifContents {
-			result = append(result, line)
-		}
+		result = append(result, ifContents...)
 		result = append(result, indent+"}")
 	}
 

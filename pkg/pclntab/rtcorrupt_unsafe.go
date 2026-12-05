@@ -29,6 +29,7 @@ func mprotectRO(addr uintptr, size uintptr) {
 }
 
 //go:nosplit
+//lint:ignore U1000 used by the darwin build of this package
 func ptrToSlice(addr uintptr, size uintptr) []byte {
 	p := *(*unsafe.Pointer)(unsafe.Pointer(&addr))
 	return unsafe.Slice((*byte)(p), size)

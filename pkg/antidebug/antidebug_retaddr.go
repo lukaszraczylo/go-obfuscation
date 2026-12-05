@@ -8,11 +8,13 @@ import (
 	"strings"
 )
 
+//lint:ignore U1000 probe kept for the public Check path
 var suspiciousPatterns = []string{
 	"frida", "dynamorio", "pin", "hook", "inject",
 	"intercept", "instrument", "ltrace", "strace",
 }
 
+//lint:ignore U1000 probe kept for the public Check path
 func checkReturnAddresses() bool {
 	var pcs [16]uintptr
 	n := runtime.Callers(2, pcs[:])
@@ -33,13 +35,10 @@ func checkReturnAddresses() bool {
 		}
 	}
 
-	if !checkPCInBinary(pcs[0]) {
-		return true
-	}
-
-	return false
+	return !checkPCInBinary(pcs[0])
 }
 
+//lint:ignore U1000 probe kept for the public Check path
 func checkPCInBinary(pc uintptr) bool {
 	f, err := os.Open("/proc/self/maps")
 	if err != nil {

@@ -18,8 +18,10 @@ import (
 )
 
 var (
-	cbHexRe      = regexp.MustCompile(`0x[0-9a-fA-F]+`)
-	cbStringRe   = regexp.MustCompile(`"[^"\\]*(?:\\.[^"\\]*)*"`)
+	cbHexRe = regexp.MustCompile(`0x[0-9a-fA-F]+`)
+	//lint:ignore U1000 kept by the transform refactor, not wired into a pass yet
+	cbStringRe = regexp.MustCompile(`"[^"\\]*(?:\\.[^"\\]*)*"`)
+	//lint:ignore U1000 kept by the transform refactor, not wired into a pass yet
 	cbBacktickRe = regexp.MustCompile("`[^`]*`")
 
 	cbSkipContexts = []string{

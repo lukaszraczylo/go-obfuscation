@@ -5,19 +5,30 @@ package antidebug
 import (
 	"fmt"
 	"syscall"
-	"unsafe"
 )
 
 func CheckHardwareBreakpoints() (bool, error) {
-	const ptraceGetRegs = 12
-	pid := 0
-	var regs syscall.PtraceRegs
-	_, _, e := syscall.Syscall6(syscall.SYS_PTRACE, uintptr(ptraceGetRegs), uintptr(pid), 0, uintptr(unsafe.Pointer(&regs)), 0, 0)
-	if e != 0 {
-		return false, fmt.Errorf("antidebug: ptrace GETREGS failed: %v", e)
-	}
-	if regs.Debugreg0 != 0 || regs.Debugreg1 != 0 || regs.Debugreg2 != 0 || regs.Debugreg3 != 0 {
-		return true, nil
+	// Go 1.27 no longer exposes the debug registers on syscall.PtraceRegs, so
+	// read them from the traced process's user area with PTRACE_PEEKUSER, the
+	// same way checkHardwareBreakpoints does.
+	const (
+		ptracePeekUser = 3
+		offsetofDR0    = 6 * 8 // offsetof(struct user, u_debugreg[0])
+	)
+	for i := 0; i < 4; i++ {
+		dr, _, e := syscall.Syscall6(
+			syscall.SYS_PTRACE,
+			uintptr(ptracePeekUser),
+			0,
+			uintptr(offsetofDR0+i*8),
+			0, 0, 0,
+		)
+		if e != 0 {
+			return false, fmt.Errorf("antidebug: ptrace PEEKUSER failed: %v", e)
+		}
+		if dr != 0 {
+			return true, nil
+		}
 	}
 	return false, nil
 }

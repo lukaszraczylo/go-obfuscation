@@ -63,12 +63,14 @@ func CorruptPclntab(binaryPath string, opts CorruptOptions) ([]byte, error) {
 }
 
 type pclntabParser struct {
-	data      []byte
-	magic     []byte
-	quantum   uint8
-	ptrSize   uint8
-	nfiles    uint32
-	nameOff   uint32
+	data    []byte
+	magic   []byte
+	quantum uint8
+	ptrSize uint8
+	nfiles  uint32
+	//lint:ignore U1000 recorded while parsing, not read yet
+	nameOff uint32
+	//lint:ignore U1000 recorded while parsing, not read yet
 	strtabOff uint32
 	valid     bool
 }

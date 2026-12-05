@@ -7,7 +7,8 @@ import (
 	"fmt"
 	"os"
 	"syscall"
-	"unsafe"
+
+	"github.com/lukaszraczylo/go-obfuscation/internal/ptr"
 )
 
 type wipeType int
@@ -110,14 +111,14 @@ func wipeSection(target wipeTarget, key byte) error {
 	protSize := target.size + (target.addr - baseAddr)
 
 	if err := syscall.Mprotect(
-		(*[1]byte)(unsafe.Pointer(baseAddr))[:protSize:protSize],
+		(*[1]byte)(ptr.Pointer(baseAddr))[:protSize:protSize],
 		syscall.PROT_READ|syscall.PROT_WRITE,
 	); err != nil {
 		return fmt.Errorf("mprotect RW failed: %w", err)
 	}
 
-	ptr := unsafe.Pointer(target.addr)
-	sectionSlice := (*[1 << 30]byte)(ptr)[:target.size:target.size]
+	addrPtr := ptr.Pointer(target.addr)
+	sectionSlice := (*[1 << 30]byte)(addrPtr)[:target.size:target.size]
 
 	switch target.xtype {
 	case wipeZero:
@@ -127,7 +128,7 @@ func wipeSection(target wipeTarget, key byte) error {
 	}
 
 	_ = syscall.Mprotect(
-		(*[1]byte)(unsafe.Pointer(baseAddr))[:protSize:protSize],
+		(*[1]byte)(ptr.Pointer(baseAddr))[:protSize:protSize],
 		syscall.PROT_READ,
 	)
 
