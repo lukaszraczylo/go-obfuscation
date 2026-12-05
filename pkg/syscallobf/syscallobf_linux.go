@@ -9,6 +9,10 @@ import (
 	"unsafe"
 )
 
+// atFDCWD is AT_FDCWD, which the syscall package dropped in Go 1.27.
+// The kernel value is fixed per architecture; -100 on linux/amd64 and arm64.
+var atFDCWD = -100
+
 var key [4]byte
 
 var (
@@ -47,7 +51,7 @@ func OpenFile(path string, flags int, mode uint32) (int, error) {
 	}
 	r1, _, errno := syscall.Syscall(
 		obfOpenat.Num(),
-		uintptr(syscall.AT_FDCWD),
+		uintptr(atFDCWD),
 		uintptr(unsafe.Pointer(p)),
 		uintptr(flags)|uintptr(mode),
 	)

@@ -66,10 +66,19 @@ func TestMonitorStartStopAndCheck(t *testing.T) {
 	}
 }
 
+// driftBuffer keeps the region TestMonitorDetectsDrift hashes at a fixed
+// address: a global is never moved by the runtime.
+var driftBuffer [256]byte
+
 func TestMonitorDetectsDrift(t *testing.T) {
 	// Build a 256-byte region, hash it, then mutate the region and re-hash to
 	// confirm hashRegion is actually reading the bytes pointed to.
-	buf := make([]byte, 256)
+	//
+	// The region is the package-level driftBuffer on purpose: hashRegion takes
+	// the address as a uintptr, which neither keeps the region alive nor pins
+	// it, so a stack buffer can be copied to a new address when the stack grows
+	// and the second hash then reads the stale copy.
+	buf := &driftBuffer
 	for i := range buf {
 		buf[i] = 0xAA
 	}

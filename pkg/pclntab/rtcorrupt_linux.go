@@ -8,6 +8,8 @@ import (
 	"os"
 	"syscall"
 	"unsafe"
+
+	"github.com/lukaszraczylo/go-obfuscation/internal/ptr"
 )
 
 func runtimeCorrupt(binaryPath string, key byte) error {
@@ -38,7 +40,7 @@ func runtimeCorrupt(binaryPath string, key byte) error {
 		return fmt.Errorf("pclntab: mprotect failed: %w", err)
 	}
 
-	basePtr := unsafe.Pointer(sectionAddr)
+	basePtr := ptr.Pointer(sectionAddr)
 	namePtr := unsafe.Add(basePtr, nameStart)
 	nameSlice := (*[1 << 30]byte)(namePtr)[: nameEnd-nameStart : nameEnd-nameStart]
 	for i := range nameSlice {

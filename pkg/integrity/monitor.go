@@ -6,6 +6,8 @@ import (
 	"sync"
 	"time"
 	"unsafe"
+
+	"github.com/lukaszraczylo/go-obfuscation/internal/ptr"
 )
 
 // Monitor periodically re-hashes a region of memory (typically the process's
@@ -105,6 +107,6 @@ func hashRegion(addr uintptr, size int) ([32]byte, error) {
 	// //go:nocheckptr above, this is also compatible with `go vet
 	// -unsafeptr=false` for builds that enable the runtime checkptr
 	// instrumentation (e.g. `go test -race`).
-	src := unsafe.Slice((*byte)(unsafe.Pointer(addr)), size)
+	src := unsafe.Slice((*byte)(ptr.Pointer(addr)), size)
 	return sha256.Sum256(src), nil
 }

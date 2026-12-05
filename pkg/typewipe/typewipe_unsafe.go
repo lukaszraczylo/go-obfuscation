@@ -8,6 +8,7 @@ import (
 )
 
 //go:nosplit
+//lint:ignore U1000 used by the darwin build of this package
 func mprotectRW(addr uintptr, size uintptr) error {
 	p := *(*unsafe.Pointer)(unsafe.Pointer(&addr))
 	return syscall.Mprotect(
@@ -17,6 +18,7 @@ func mprotectRW(addr uintptr, size uintptr) error {
 }
 
 //go:nosplit
+//lint:ignore U1000 used by the darwin build of this package
 func mprotectRO(addr uintptr, size uintptr) error {
 	p := *(*unsafe.Pointer)(unsafe.Pointer(&addr))
 	return syscall.Mprotect(
@@ -26,6 +28,7 @@ func mprotectRO(addr uintptr, size uintptr) error {
 }
 
 //go:nosplit
+//lint:ignore U1000 used by the darwin build of this package
 func ptrToSlice(addr uintptr, size uintptr) []byte {
 	p := *(*unsafe.Pointer)(unsafe.Pointer(&addr))
 	return unsafe.Slice((*byte)(p), size)

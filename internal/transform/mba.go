@@ -26,9 +26,11 @@ var (
 	mbaBinOrRe  = regexp.MustCompile(`([a-zA-Z_][a-zA-Z0-9_.]*|\d+(?:\.\d+)?(?:<<\d+)?)\s*\|\s*([a-zA-Z_][a-zA-Z0-9_.]*|\d+(?:\.\d+)?(?:<<\d+)?)`)
 
 	// Unary bitwise NOT: ^a — match broadly, filter context in replacement
+	//lint:ignore U1000 kept by the transform refactor, not wired into a pass yet
 	mbaUnNotRe = regexp.MustCompile(`\^([a-zA-Z_][a-zA-Z0-9_.]*)`)
 
 	// Patterns to skip: comparisons, shifts, assignments
+	//lint:ignore U1000 kept by the transform refactor, not wired into a pass yet
 	mbaSkipRe = regexp.MustCompile(`==|!=|<=|>=|<<|>>|<-|\+\+|--|\|\|`)
 
 	// String literal detection to avoid transforming inside strings
@@ -122,7 +124,9 @@ func mbaTransformLine(line string, rng *rand.Rand, skipRanges [][2]int) string {
 type mbaIdentity struct {
 	template string
 	// If true, this identity introduces ninline helper that must be injected
+	//lint:ignore U1000 kept by the transform refactor, not wired into a pass yet
 	hasHelper bool
+	//lint:ignore U1000 kept by the transform refactor, not wired into a pass yet
 	helperDef string
 }
 
