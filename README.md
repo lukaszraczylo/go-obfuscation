@@ -23,8 +23,8 @@ Source Code
     │
     ▼
 ┌─────────────────────────────────┐
-│  Stage 3: Integrity Hash        │  SHA-256 of .text / __text
-│  (cmd/inthash)                  │  section for tamper detection
+│  Stage 3: Integrity Hash        │  SHA-256 of .text / __text,
+│  (cmd/inthash)                  │  printed only, not embedded
 └─────────────────────────────────┘
     │
     ▼
@@ -38,7 +38,7 @@ Source Code
 
 ```bash
 # Prerequisites
-go install mvdan.cc/garble@latest
+go install mvdan.cc/garble@v0.18.0
 
 # Build and compare normal vs obfuscated
 make compare
@@ -57,7 +57,7 @@ make transformer
 Size:            2707026     3098114
 Symbols:         2864        58
 Strings:         15287       4378
-Secret leaks:    1 (LIC-*)   0
+Secret leaks:    listed      0 (else the build fails)
 Function names:  visible     0 (good)
 ```
 
@@ -544,14 +544,14 @@ transformer -src cmd/demoapp -dst build/obfuscated/demoapp -seed=$(SEED)
 garble -literals -tiny build -buildvcs=false -trimpath \
     -ldflags="-s -w -buildid=" -o build/demoapp-garbled ./build/obfuscated/demoapp
 
-# Stage 3: Integrity hash
+# Stage 3: Integrity hash (printed only; not embedded in the binary; a failure stops the build)
 go run ./cmd/inthash build/demoapp-garbled
 
 # Stage 4: Analysis
 # - Binary size
 # - Symbol count (nm)
 # - String count (strings)
-# - Secret leakage scan
+# - Secret leakage scan (a match fails the build)
 # - Function name visibility
 ```
 
@@ -563,13 +563,13 @@ go run ./cmd/inthash build/demoapp-garbled
 const (
     apiKey    = "sk-proj-FAKE-KEY-1234567890abcdef"
     secretVal = "super-secret-license-key-DO-NOT-SHARE"
-    dbConnStr = "postgres://admin:P@ssw0rd!@db.internal:5432/production"
+    dbConnStr = "postgres://..." // full dummy value in main.go
     jwtSecret = "my-jwt-signing-secret-2024"
 )
 var licenseKey = "LIC-XXXX-YYYY-ZZZZ-PRODUCTION"
 ```
 
-The `make compare` target verifies all of these are hidden in the obfuscated binary.
+`make obfuscated` (and thus `make compare`) fails if any of the scanned markers is readable in the obfuscated binary.
 
 ## Testing
 
@@ -625,7 +625,7 @@ Note: `make vet` runs `go vet -unsafeptr=false` — the only legitimate `uintptr
 ## Requirements
 
 - Go 1.26.3+ (darwin/arm64 or linux/amd64)
-- `garble` (`go install mvdan.cc/garble@latest`)
+- `garble` v0.18.0 (`go install mvdan.cc/garble@v0.18.0`)
 - No external Go dependencies (stdlib only)
 
 ## Limitations

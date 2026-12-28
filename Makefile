@@ -8,6 +8,7 @@ BINARY_GARBLE := $(BUILD_DIR)/$(APP_NAME)-garbled
 SEED          := $(shell date +%s%N)
 
 GARBLE        := $(shell go env GOPATH)/bin/garble
+SECRET_MARKERS := "sk-proj-FAKE" "super-secret" "P@ssw0rd" "jwt-signing" "LIC-XXXX" "postgres://"
 
 .PHONY: all clean normal obfuscated compare transformer inthash pure-syscall help run run-normal test verify lint vet fmt
 
@@ -49,13 +50,9 @@ obfuscated: transformer
 		./$(OBFUSCATED)/$(APP_NAME)
 	@echo ""
 	@echo "=== Stage 3: Compute integrity hash ==="
-	@$$(go env GOPATH)/bin/garble version >/dev/null 2>&1 || true
-	@HASH=$$(go run -buildvcs=false ./cmd/inthash $(BINARY_GARBLE) 2>/dev/null); \
-	if [ -n "$$HASH" ]; then \
-		echo "Integrity hash: $$HASH"; \
-	else \
-		echo "Note: integrity hash tool not built (run 'make inthash' first)"; \
-	fi
+	@HASH=$$(go run -buildvcs=false ./cmd/inthash $(BINARY_GARBLE)) || \
+		{ echo "ERROR: integrity hash failed; nothing was computed or embedded" >&2; exit 1; }; \
+	echo "Integrity hash: $$HASH (printed only, NOT embedded in the binary)"
 	@echo ""
 	@echo "=== Stage 4: Analysis ==="
 	@echo "Size: $$(wc -c < $(BINARY_GARBLE) | tr -d ' ') bytes"
@@ -63,14 +60,18 @@ obfuscated: transformer
 	@echo "Readable strings: $$(strings $(BINARY_GARBLE) | wc -l | tr -d ' ')"
 	@echo ""
 	@echo "=== Secret leakage scan ==="
-	@for s in "sk-proj-FAKE" "super-secret" "P@ssw0rd" "jwt-signing" "LIC-XXXX" "postgres://"; do \
-		count=$$(strings $(BINARY_GARBLE) | grep -c "$$s" || true); \
-		if [ "$$count" != "0" ]; then \
-			echo "  LEAKED: $$s"; \
-		else \
-			echo "  clean:  $$s"; \
-		fi; \
-	done
+	@leaked=0; \
+	for s in $(SECRET_MARKERS); do \
+		LC_ALL=C grep -a -q -e "$$s" $(BINARY_GARBLE); \
+		case $$? in \
+			0) echo "  LEAKED: $$s"; leaked=1 ;; \
+			1) echo "  clean:  $$s" ;; \
+			*) echo "ERROR: secret scan failed" >&2; exit 1 ;; \
+		esac; \
+	done; \
+	if [ $$leaked -ne 0 ]; then \
+		echo "ERROR: secrets found in $(BINARY_GARBLE)" >&2; exit 1; \
+	fi
 	@echo ""
 	@echo "=== Anti-analysis check ==="
 	@echo "Function names visible:"
@@ -102,7 +103,7 @@ normal:
 	@echo "Readable strings: $$(strings $(BINARY_NORMAL) | wc -l | tr -d ' ')"
 	@echo ""
 	@echo "=== Secret leakage scan ==="
-	@for s in "sk-proj-FAKE" "super-secret" "P@ssw0rd" "jwt-signing" "LIC-XXXX" "postgres://"; do \
+	@for s in $(SECRET_MARKERS); do \
 		count=$$(strings $(BINARY_NORMAL) | grep -c "$$s" || true); \
 		if [ "$$count" != "0" ]; then \
 			echo "  LEAKED: $$s"; \
