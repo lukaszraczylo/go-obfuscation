@@ -1,15 +1,12 @@
+// Package integrity detects changes to the code of the running binary.
 package integrity
 
 import (
 	"crypto/rand"
 	"crypto/sha256"
-	"debug/elf"
-	"debug/macho"
-	"debug/pe"
 	"encoding/binary"
 	"fmt"
 	"os"
-	"runtime"
 	"sync"
 	"time"
 )
@@ -51,6 +48,8 @@ func SetExpectedHashHex(hex string) error {
 	return nil
 }
 
+// Verify compares the on-disk executable code with the expected hash. It returns
+// nil when no hash is set. It does not see in-memory patches.
 func Verify() error {
 	mu.RLock()
 	set := hashIsSet
@@ -59,14 +58,14 @@ func Verify() error {
 		return nil
 	}
 
-	selfPath, err := os.Executable()
+	selfPath, err := selfImage()
 	if err != nil {
 		return fmt.Errorf("integrity: cannot determine executable path: %w", err)
 	}
 
 	hash, err := hashTextSection(selfPath)
 	if err != nil {
-		return fmt.Errorf("integrity: cannot hash text section: %w", err)
+		return fmt.Errorf("integrity: cannot hash code: %w", err)
 	}
 
 	mu.RLock()
@@ -104,75 +103,6 @@ func StartMonitor(interval time.Duration, onTamper func(error)) {
 	}()
 }
 
-func hashTextSection(path string) ([32]byte, error) {
-	switch runtime.GOOS {
-	case "linux":
-		return hashTextELF(path)
-	case "darwin":
-		return hashTextMacho(path)
-	case "windows":
-		return hashTextPE(path)
-	default:
-		return hashWholeFile(path)
-	}
-}
-
-func hashTextELF(path string) ([32]byte, error) {
-	f, err := elf.Open(path)
-	if err != nil {
-		return [32]byte{}, err
-	}
-	defer f.Close()
-
-	section := f.Section(".text")
-	if section == nil {
-		return hashWholeFile(path)
-	}
-	data, err := section.Data()
-	if err != nil {
-		return [32]byte{}, err
-	}
-	return sha256.Sum256(data), nil
-}
-
-func hashTextMacho(path string) ([32]byte, error) {
-	f, err := macho.Open(path)
-	if err != nil {
-		return [32]byte{}, err
-	}
-	defer f.Close()
-
-	for _, section := range f.Sections {
-		if section.Name == "__text" {
-			data, err := section.Data()
-			if err != nil {
-				return [32]byte{}, err
-			}
-			return sha256.Sum256(data), nil
-		}
-	}
-	return hashWholeFile(path)
-}
-
-func hashTextPE(path string) ([32]byte, error) {
-	f, err := pe.Open(path)
-	if err != nil {
-		return [32]byte{}, err
-	}
-	defer f.Close()
-
-	for _, section := range f.Sections {
-		if section.Name == ".text" {
-			data, err := section.Data()
-			if err != nil {
-				return [32]byte{}, err
-			}
-			return sha256.Sum256(data), nil
-		}
-	}
-	return hashWholeFile(path)
-}
-
 func hashWholeFile(path string) ([32]byte, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -181,6 +111,8 @@ func hashWholeFile(path string) ([32]byte, error) {
 	return sha256.Sum256(data), nil
 }
 
+// ComputeHashForEmbedding returns the hex hash that Verify expects for the
+// binary at path. Build that binary with -ldflags=-buildid=.
 func ComputeHashForEmbedding(path string) (string, error) {
 	hash, err := hashTextSection(path)
 	if err != nil {

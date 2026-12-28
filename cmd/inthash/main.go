@@ -9,7 +9,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintf(os.Stderr, "Usage: inthash <binary-path>\n")
+		fmt.Fprintf(os.Stderr, "Usage: inthash <binary-path>\nBuild the binary with -ldflags=-buildid= so that the hash stays stable.\n")
 		os.Exit(1)
 	}
 
