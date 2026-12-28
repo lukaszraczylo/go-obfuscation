@@ -1,7 +1,5 @@
-// Package loading, type checking and position-based source editing. Every pass
-// finds its targets on the typed AST and the result is parsed and type-checked
-// again before the next pass runs.
-
+// Package transform obfuscates Go source. Every pass finds its targets on the
+// typed AST, and the result is type-checked before the next pass runs.
 package transform
 
 import (

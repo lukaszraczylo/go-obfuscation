@@ -279,7 +279,7 @@ func (t *Transformer) passFakeSigs(p *pkg) error {
 		t.warn(p.dir + ": fake signatures skipped: the package redeclares a built-in name")
 		return nil
 	}
-	rng := rand.New(rand.NewSource(t.rng.Int63())) //nolint:gosec // the build seed must reproduce the output
+	rng := rand.New(rand.NewSource(t.rng.Int63())) //nolint:gosec // seeded choice of code layout, not a secret
 	for _, u := range p.units {
 		for _, i := range rng.Perm(len(fakeFuncTemplates))[:rng.Intn(4)+2] {
 			tmpl := fakeFuncTemplates[i]

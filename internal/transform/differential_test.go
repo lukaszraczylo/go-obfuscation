@@ -2,6 +2,7 @@ package transform
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -139,14 +140,38 @@ func TestDifferentialSinglePass(t *testing.T) {
 			t.Parallel()
 			mod := newModule(t, "testdata/corpus")
 			want := buildAndRun(t, mod, "src")
+			original := goSource(t, filepath.Join(mod, "src"))
+			changed := false
 			for seed := 1; seed <= seeds(passSeeds); seed++ {
 				var config Config
 				reflect.ValueOf(&config).Elem().Field(i).SetBool(true)
 				config.BuildSeed = int64(seed)
 				compare(t, mod, want, config)
+				changed = changed || goSource(t, filepath.Join(mod, "out"+strconv.Itoa(seed))) != original
+			}
+			if !changed {
+				t.Error("the pass changed nothing in the corpus")
 			}
 		})
 	}
+}
+
+// goSource returns the Go files under dir as one string.
+func goSource(t *testing.T, dir string) string {
+	t.Helper()
+	var b strings.Builder
+	err := fs.WalkDir(os.DirFS(dir), ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") {
+			return err
+		}
+		data, err := os.ReadFile(filepath.Join(dir, path))
+		b.Write(data)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
 }
 
 // TestDemoAppCompiles covers the program that `make obfuscated` transforms. Its
