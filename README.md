@@ -107,7 +107,7 @@ The source tree and the output have these requirements and limits:
 
 ### 1. String Encryption (`pkg/strenc`)
 
-The transformer replaces string literals and uses of string constants with `_decStr(index)` calls. The calls read an AES-256-GCM encrypted pool.
+The transformer replaces string literals and uses of string constants with calls to a generated function. The function has a random name and reads an AES-256-GCM encrypted pool.
 
 These strings stay in plaintext:
 
@@ -123,7 +123,8 @@ The transformer prints a warning for most of these cases. It prints no warning f
 - Each plaintext has a 4-byte length prefix and random padding to a 64-byte block.
 - Each run makes a random 32-byte master seed.
 - Each string has its own IV. HMAC-SHA256(masterKey, IV) gives its subkey.
-- The pool is built on the first call of `_decStr()`, so package variable initialisers can use it.
+- The pool is built on the first call, so package variable initialisers can use it.
+- Every call decrypts again and allocates. Measure the hot paths of the transformed program.
 - The seed is in the binary, so an analyst can decrypt the pool.
 
 **Key derivation (`pkg/strenc/keyderive.go`):**
