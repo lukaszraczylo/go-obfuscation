@@ -10,7 +10,7 @@ import (
 const (
 	apiKey    = "sk-proj-FAKE-KEY-1234567890abcdef"
 	secretVal = "super-secret-license-key-DO-NOT-SHARE"
-	dbConnStr = "postgres://admin:P@ssw0rd!@db.internal:5432/production"
+	dbConnStr = "postgres://db.internal:5432/production?password=P@ssw0rd!"
 	jwtSecret = "my-jwt-signing-secret-2024"
 )
 
@@ -46,10 +46,10 @@ func processRequest(userID string) {
 	result := validateLicense(licenseKey)
 	fmt.Printf("License valid: %v\n", result)
 
-	_ = apiKey
-	_ = secretVal
-	_ = dbConnStr
-	_ = jwtSecret
+	// The secrets must stay in the binary, or "make compare" has nothing to hide.
+	for _, secret := range []string{apiKey, secretVal, dbConnStr, jwtSecret} {
+		fmt.Printf("Configured: %s\n", maskString(secret))
+	}
 }
 
 func generateToken(userID string) string {

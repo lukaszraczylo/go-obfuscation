@@ -99,6 +99,7 @@ The source tree and the output have these requirements and limits:
 - The source module must require `github.com/lukaszraczylo/go-obfuscation`, because the output can import `pkg/strenc` and `pkg/vm`.
 - The transformer rejects symlinks and a destination inside the source tree.
 - In a cgo package, a function that uses a C value keeps its body. The transformer still encrypts its strings where it can name their type. It checks these packages without the C side, so `go build` is the final check.
+- Encrypted format strings are no longer constants, so `go vet` reports them. `go test` runs that check, so test transformed code with `-vet=off`.
 - The transformer copies a nested module (a subdirectory with its own `go.mod`) unchanged.
 - The transformer copies files that the build constraints exclude, and prints a warning. The output is for the `GOOS` and `GOARCH` of the run.
 - The transformer does not copy `_test.go` files.
@@ -523,6 +524,20 @@ Destroys Go type metadata that tools like Ghidra's Go type recovery depend on.
 **Go 1.27 limit:** Go 1.27 binaries have no `.typelink` or `.itablink` section and use a pclntab header that this package does not recognise, so none of the three steps above takes effect.
 
 **Warning:** Degrades reflection and panic output. Call during `init()` after the runtime has used type info for setup.
+
+## Secrets
+
+String encryption and garble hide a secret from `strings`. They do not hide it from someone who runs the binary. In a test on darwin/arm64, one `lldb` run that stopped at exit read both embedded secrets from memory. This was true for the transformer alone, for garble alone and for both together.
+
+Use the first of these that fits:
+
+1. **The program only checks the value.** Store its hash, and compare with `subtle.ConstantTimeCompare`. The value is not in the binary and not in memory. A plain SHA-256 is enough only for a long random token. A password needs a slow hash such as argon2id.
+2. **The program uses the value.** Do not build it in. Read it at run time into a `[]byte`, use it, and wipe it with `clear`. An image then holds no secret. The value is readable while it is in use.
+3. **The value must be in the binary.** Treat it as public for anyone who has the binary. `strenc.Pool.Use` wipes the plaintext after use, but the key is in the binary too.
+
+In the same test, patterns 1 and 2 left no copy of the secret in writable memory at exit.
+
+A Go string cannot be wiped, so every string that the transformer decrypts stays in memory. The transformer decrypts a `const` where the code uses it, but a package `var` at program start. `pkg/antidebug` and `pkg/antidbi` make a debugger harder to attach, but an attacker can patch them out.
 
 ## Transformer CLI
 
