@@ -244,12 +244,41 @@ func (p *pkg) forEachBody(fn func(*unit, *ast.FuncDecl)) {
 	for _, u := range p.units {
 		for _, d := range u.file.Decls {
 			fd, ok := d.(*ast.FuncDecl)
-			if !ok || fd.Body == nil || hasDirective(fd) || p.generated[fd.Name.Name] {
+			if !ok || fd.Body == nil || hasDirective(fd) || p.generated[fd.Name.Name] || (p.cgo && p.usesC(fd)) {
 				continue
 			}
 			fn(u, fd)
 		}
 	}
+}
+
+// usesC reports whether fd names C or holds a value whose type comes from C.
+// The passes cannot reason about such a function, so they leave its body alone.
+func (p *pkg) usesC(fd *ast.FuncDecl) bool {
+	found := false
+	ast.Inspect(fd, func(n ast.Node) bool {
+		var t types.Type
+		switch n := n.(type) {
+		case *ast.SelectorExpr:
+			if id, ok := n.X.(*ast.Ident); ok && id.Name == "C" {
+				_, isPkg := p.info.Uses[id].(*types.PkgName)
+				found = found || isPkg || p.info.Uses[id] == nil
+			}
+		case *ast.Ident:
+			switch obj := p.info.ObjectOf(n).(type) {
+			case *types.Var, *types.Const, *types.TypeName, *types.Func:
+				t = obj.Type()
+			}
+		}
+		if e, ok := n.(ast.Expr); ok && t == nil {
+			t = p.info.Types[e].Type
+		}
+		if t != nil && strings.Contains(types.TypeString(t, nil), "invalid type") {
+			found = true
+		}
+		return !found
+	})
+	return found
 }
 
 func hasDirective(fd *ast.FuncDecl) bool {

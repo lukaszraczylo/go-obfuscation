@@ -97,7 +97,9 @@ The transformer reads one directory as one package and type-checks it. Each pass
 The source tree and the output have these requirements and limits:
 
 - The source module must require `github.com/lukaszraczylo/go-obfuscation`, because the output can import `pkg/strenc` and `pkg/vm`.
-- The transformer rejects symlinks, cgo packages and a destination inside the source tree.
+- The transformer rejects symlinks and a destination inside the source tree.
+- In a cgo package, a function that uses a C value keeps its body. The transformer still encrypts its strings where it can name their type. It checks these packages without the C side, so `go build` is the final check.
+- The transformer copies a nested module (a subdirectory with its own `go.mod`) unchanged.
 - The transformer copies files that the build constraints exclude, and prints a warning. The output is for the `GOOS` and `GOARCH` of the run.
 - The transformer does not copy `_test.go` files.
 - A nested package in the output imports the original sibling packages by their import paths.

@@ -54,6 +54,9 @@ type pkg struct {
 	dir       string
 	goVersion string
 	units     []*unit
+	// cgo packages are checked without the C side, so anything that comes from C
+	// has an invalid type here.
+	cgo bool
 }
 
 func loadPackage(dir string, names []string) (*pkg, error) {
@@ -74,7 +77,8 @@ func loadPackage(dir string, names []string) (*pkg, error) {
 				return nil, fmt.Errorf("parse import in %s: %w", name, err)
 			}
 			if path == "C" {
-				return nil, fmt.Errorf("%s: cgo is not supported by the transformer", name)
+				p.cgo = true
+				continue
 			}
 			imports[path] = true
 		}
@@ -174,9 +178,10 @@ func (p *pkg) check() error {
 	}
 	var first []error
 	conf := types.Config{
-		Importer:  p.imp,
-		GoVersion: p.goVersion,
-		Sizes:     types.SizesFor("gc", build.Default.GOARCH),
+		FakeImportC: p.cgo,
+		Importer:    p.imp,
+		GoVersion:   p.goVersion,
+		Sizes:       types.SizesFor("gc", build.Default.GOARCH),
 		Error: func(err error) {
 			if len(first) < 10 {
 				first = append(first, err)

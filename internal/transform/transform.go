@@ -243,7 +243,7 @@ func (t *Transformer) transformTree(srcDir, dstDir string, verbatim bool, output
 
 		if entry.IsDir() {
 			// The go tool does not build these as part of the module.
-			skip := verbatim || name == "testdata" || name == "vendor" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
+			skip := verbatim || name == "testdata" || name == "vendor" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || isModuleRoot(srcPath)
 			if subErr := t.transformTree(srcPath, dstPath, skip, outputs); subErr != nil {
 				return subErr
 			}
@@ -292,6 +292,11 @@ func (t *Transformer) transformTree(srcDir, dstDir string, verbatim bool, output
 		*outputs = append(*outputs, output{filepath.Join(dstDir, u.name), u.src})
 	}
 	return nil
+}
+
+func isModuleRoot(dir string) bool {
+	info, err := os.Lstat(filepath.Join(dir, "go.mod"))
+	return err == nil && info.Mode().IsRegular()
 }
 
 func writeOutputs(outputs []output) error {
