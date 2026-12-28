@@ -11,8 +11,8 @@ Source Code
     │
     ▼
 ┌─────────────────────────────────┐
-│  Stage 1: Source Transformer    │  Text-based source rewriting
-│  (cmd/transformer)              │  14 obfuscation passes
+│  Stage 1: Source Transformer    │  Type-checked source rewriting
+│  (cmd/transformer)              │  17 obfuscation passes
 └─────────────────────────────────┘
     │
     ▼
@@ -70,7 +70,7 @@ go-obfuscation/
 │   ├── demoapp/           Target application with embedded secrets
 │   └── inthash/           Integrity hash computation tool
 ├── internal/
-│   └── transform/         Core transformation engine (14 passes)
+│   └── transform/         Core transformation engine (17 passes)
 ├── pkg/
 │   ├── strenc/            AES-256-GCM encrypted string pool
 │   ├── stringcrypt/       XOR string encryption + random identifiers
@@ -90,18 +90,38 @@ go-obfuscation/
 
 ## Obfuscation Layers
 
+### How the transformer works
+
+The transformer reads one directory as one package and type-checks it. Each pass selects its targets in the syntax tree. After each pass, the transformer parses and type-checks the package again. If a check fails, the run stops and writes no files.
+
+The source tree and the output have these requirements and limits:
+
+- The source module must require `github.com/lukaszraczylo/go-obfuscation`, because the output can import `pkg/strenc` and `pkg/vm`.
+- The transformer rejects symlinks, cgo packages and a destination inside the source tree.
+- The transformer copies files that the build constraints exclude, and prints a warning. The output is for the `GOOS` and `GOARCH` of the run.
+- The transformer does not copy `_test.go` files.
+- A nested package in the output imports the original sibling packages by their import paths.
+
 ### 1. String Encryption (`pkg/strenc`)
 
-All string literals are replaced with `_decStr(index)` calls backed by an AES-256-GCM encrypted pool.
+The transformer replaces string literals and uses of string constants with `_decStr(index)` calls. The calls read an AES-256-GCM encrypted pool.
+
+These strings stay in plaintext:
+
+- Strings of fewer than 2 bytes.
+- Strings that the language requires to be constant, for example an array length. Constant declarations keep their text in the source, but a constant declaration adds no data to the binary.
+- Strings in an expression that refers to another package, and constants of other packages.
+- Strings whose type the transformer cannot name at that position.
+- Files that the build constraints exclude.
+
+The transformer prints a warning for most of these cases. It prints no warning for short strings, required constants or constants of other packages.
 
 **How it works:**
-- The transformer scans Go AST for string literals (skipping imports and directives)
-- Each plaintext is length-padded to 64-byte blocks with a 2-byte little-endian length prefix
-- A random 32-byte master seed is generated per build
-- Per-string IVs are generated; subkeys are derived via HMAC-SHA256(masterKey, IV)
-- Encryption uses AES-256-GCM with the derived subkey
-- The generated code includes `_masterSeed`, `_encEntries`, `_encPool`, and a `//go:noinline` `_decStr()` function
-- At runtime, `GetString(index)` decrypts on demand; the plaintext is never present as a static string
+- Each plaintext has a 4-byte length prefix and random padding to a 64-byte block.
+- Each run makes a random 32-byte master seed.
+- Each string has its own IV. HMAC-SHA256(masterKey, IV) gives its subkey.
+- The pool is built on the first call of `_decStr()`, so package variable initialisers can use it.
+- The seed is in the binary, so an analyst can decrypt the pool.
 
 **Key derivation (`pkg/strenc/keyderive.go`):**
 ```
@@ -112,17 +132,17 @@ seed ──► HMAC-SHA256(seed, "strenc.masterkey.v1") ──► first 16 bytes
 
 ### 2. Opaque Predicates
 
-Injects always-true conditional branches into function bodies at ~40% probability (after 3+ statements).
+Injects conditional branches with an empty body at ~40% probability (from the 3rd top-level statement).
 
-**6 always-true expression variants:**
+**6 expression variants:**
 - `(a*7) % 7 == 0`
 - `(a ^ a) == 0`
 - `^(a | a) == ^a`
 - `(a & a) == a`
-- `len([N]byte{}) == 0`
+- `len([N]byte{}) == 0` (always false)
 - `(b + a) > (b + a - 1)`
 
-These are syntactically valid Go expressions that always evaluate to `true` but require symbolic execution or constant folding to prove.
+The compiler can fold these constant expressions.
 
 ### 3. Dead Code Injection
 
@@ -138,7 +158,7 @@ Injects always-false conditional branches containing unreachable code at ~30% pr
 
 ### 4. Bogus Control Flow
 
-Injects computationally expensive but semantically dead branches at ~25% probability.
+Injects branches with no effect on behaviour at ~25% probability.
 
 **4 bogus branch variants:**
 - Modulo arithmetic loop: `v := int64(1); for i := 0; i < 10; i++ { v = v*7%49999999 }; return v == 1`
@@ -148,71 +168,74 @@ Injects computationally expensive but semantically dead branches at ~25% probabi
 
 ### 5. Indirect Dispatch
 
-Renames unexported functions and creates thin wrappers to obscure call targets.
+Sends direct calls of unexported functions through a wrapper that calls a function value.
 
 ```go
 // Before:
-func generateToken(userID string) string { ... }
+token := generateToken(userID)
 
 // After:
-func generateToken_obf4721(userID string) string { ... }  // renamed
-func generateToken(userID string) string {                 // wrapper
-    return generateToken_obf4721(userID)
-}
+token := _call_x(userID)
+
+//go:noinline
+func _call_x(_a0 string) string { _call_x_f := generateToken; return _call_x_f(_a0) }
 ```
 
-Skips `main`, `init`, exported functions, and `_`-prefixed functions.
+The pass skips `main`, `init`, methods, generic functions, exported functions and functions that call `recover`. It skips the whole package if the package reads stack frames (for example with `runtime.Caller`). The compiler can still turn the call into a direct call.
 
 ### 6. Control-Flow Flattening
 
-Converts function bodies into a state-machine dispatcher pattern.
+Moves the top-level statements of a function into the cases of a state machine, in a random case order. Top-level variables move to the start of the function.
 
 ```go
 // Before:                          // After:
-func foo() {                       func foo() {
-    a := 1                            _stX := 0
-    b := a + 2                        for {
-    c := b * 3                            switch _stX {
-    return c                              case 0: a = 1; _stX = 1
-}                                         case 1: b = a + 2; _stX = 2
-                                          case 2: c = b * 3; _stX = 3
-                                          case 3: return c
-                                          default: return
-                                      }
-                                  }
-                              }
+func foo() int {                    func foo() int {
+    a := 1                              var a int
+    b := a + 2                          var b int
+    return b                            state := 0
+}                                       for {
+                                            switch state {
+                                            case 1: b = a + 2; state = 2
+                                            case 0: a = 1; state = 1
+                                            case 2: return b
+                                            }
+                                        }
+                                    }
 ```
 
-**Safety checks:**
-- Only applies to functions with 5+ body lines
-- Excludes `main` and `init` functions
-- Pre-scan validates all `:=` assignments have inferrable types before hoisting
-- Validates variable names are valid Go identifiers (avoids misinterpreting injected opaque predicates)
-- Multi-var declarations (`a, b := ...`) are handled separately
+A function qualifies with 3 or more top-level statements, and the pass selects it with probability 0.4. The pass leaves a function unchanged in these cases:
+
+- The function is `main` or `init`, or has a compiler directive other than `//go:noinline`.
+- The function has a label, a `goto`, or a local constant or type declaration at the top level.
+- A moved variable name also refers to something outside the function body.
+- The transformer cannot name the type of a moved variable.
 
 ### 7. Code Splicing
 
-Similar to flattening but targets functions with `return` statements, splitting them into 2-3 fragments joined by a state machine.
+The same state machine with 2-3 fragments, for functions with 5 or more top-level statements (probability 0.5).
 
-### 8. Build ID Polymorphism
+### 8. Build ID
 
-Injects a unique build identifier derived from the build seed:
+Adds a build identifier to each `main.go`:
 
 ```go
-var _buildID = "BUILD_1780185895842347000_A3F2B1C9" // polymorphic build marker
-var _ = _buildID
+var _buildID_x = "BUILD_1780185895842347000_A3F2B1C9"
+
+var _ = _buildID_x
 ```
 
-Every build with a different seed produces a structurally different binary, defeating signature-based detection.
+The identifier is in the transformed source only. Nothing reads it, so the linker removes it from the binary.
 
 ### 9. Function Virtualization (`pkg/vm`)
 
-Replaces simple functions with a custom stack-based bytecode VM.
+Replaces the body of a single-`return` function with bytecode for a stack-based VM.
 
 **Supported patterns:**
-- `len(x) > N`, `len(x) == N`, `len(x) < N`, `len(x) >= N`
-- Two-param arithmetic: `a+b`, `a-b`, `a*b`, `a/b`, `a%b`, `a^b`, `a&b`, `a|b`
-- Single-param arithmetic: `a+N`, `a-N`, `a*N`, etc.
+- `len(s) > N`, `len(s) == N`, `len(s) < N`, `len(s) >= N` with a `string` parameter and a `bool` result
+- Two parameters: `a+b`, `a-b`, `a*b`, `a^b`, `a&b`, `a|b`
+- One parameter and a constant: `a+N`, `a-N`, `a*N`, `a/N`, `a%N`, `a^N`, `a&N`, `a|N` (`N` is not zero for `/` and `%`)
+
+The arithmetic patterns need `int64` parameters and result, or `int` on a 64-bit host.
 
 **VM design (`pkg/vm/`):**
 - 28 opcodes (0x00-0x1B) + 4 junk opcodes (0x1C-0x1F)
@@ -259,102 +282,69 @@ Replaces simple functions with a custom stack-based bytecode VM.
 
 ### 10. Anti-Disassembly Injection
 
-Injects junk `[N]byte` variable declarations at ~15% per statement to confuse disassemblers and decompilers.
-
-```go
-// Injected junk — valid Go, but semantically dead
-var _j1 = [7]byte{0x4e, 0x6f, 0x70, 0x65, 0x21, 0x00, 0x00}
-var _j2 = [12]byte{0xde, 0xad, 0xbe, 0xef, ...}
-```
-
-These produce opaque byte sequences in the binary that disassemblers cannot reliably skip.
+Injects blocks such as `{ var v [N]byte; _ = v }` at ~15% of the top-level statements. The compiler can remove them.
 
 ### 11. Junk String Injection
 
-Adds 4-10 fake string constants per file to dilute the `strings` output and increase noise for analysts.
+Adds one array of 4-10 fake strings to each file. Nothing reads the array, so the linker removes it. The strings are in the transformed source, not in the binary.
 
-```go
-var _js1 = "xK9mP2vL8nQ4wR7yT"
-var _js2 = "aB3cD5eF7gH9iJ1kL"
-```
+### 12. MBA (Mixed Boolean-Arithmetic) Expressions
 
-These strings have no semantic effect but increase the string table from ~200 to ~4000+ entries, making secret extraction harder.
-
-### 12. Function Pointer Dispatch
-
-Wraps function calls through function pointer variables to obscure call targets.
-
-```go
-var _fptr0 = checkLicense_obf4721  // function pointer variable
-//go:noinline
-func checkLicense(args ...interface{}) interface{} {
-    return _fptr0(args...)
-}
-```
-
-### 13. MBA (Mixed Boolean-Arithmetic) Expressions
-
-Replaces simple arithmetic and bitwise operations with equivalent complex expressions.
+Replaces `+`, `-`, `^`, `&` and `|` on non-constant integers with calls of generic helpers.
 
 ```go
 // Before:
 x = a + b
 
 // After:
-x = ((a ^ b) + 2 * (a & b))
+x = _mba_x[int](a, b)
 
-// Other identities:
-// a - b  →  (a ^ b) - 2 * ((^a) & b)
-// a ^ b  →  (a | b) - (a & b)
-// a & b  →  (a | b) - (a ^ b)
-// a | b  →  (a ^ b) + (a & b)
-// ^a     →  (-a) - 1
+//go:noinline
+func _mba_x[T integer](a, b T) T { return (a ^ b) + 2*(a&b) }
 ```
 
-Each identity is randomly selected per occurrence. Requires symbolic execution or MBA-Blast-level simplification to reduce.
+The identities are:
 
-### 14. Constant Blinding
+- `a + b` is `(a ^ b) + 2*(a&b)` or `(a | b) + (a & b)`
+- `a - b` is `(a ^ b) - 2*((^a)&b)` or `a + (^b) + 1`
+- `a ^ b` is `(a | b) - (a & b)` or `(a & (^b)) | ((^a) & b)`
+- `a & b` is `(a | b) - (a ^ b)` or `(a + b) - (a | b)`
+- `a | b` is `(a ^ b) + (a & b)` or `(a & (^b)) + b`
 
-Replaces integer constants with runtime XOR decryption so no literal values appear in the binary.
+The pass skips an operation if an operand has a function call or a channel receive. It also skips an operation if a call or receive comes later in the same statement, to keep the order of evaluation.
+
+### 13. Constant Blinding
+
+Replaces integer constants of 10 or more, or -10 or less, in function bodies.
 
 ```go
 // Before:
 x = 42
 
 // After:
-x = _blind(0xDEADBEEF12345678, 0xDEADBEEF1234565A)  // key ^ (key ^ 42)
+x = int(int64(_blind_x(0xDEADBEEF12345678, 0xDEADBEEF12345652)))
 
 //go:noinline
-func _blind(a, b uint64) uint64 { return a ^ b }
+func _blind_x(a, b uint64) uint64 { return a ^ b }
 ```
 
-Each constant gets a unique random key. Skips 0, 1, 2 and single-digit values.
+Constants that the language requires to be constant stay. Both XOR operands are in the binary.
 
-### 15. Long String Splitting
+### 14. Function Splitting
 
-Splits string literals ≥20 characters into randomized 5-9 character chunks joined at runtime.
+The same state machine with 2-4 fragments, for functions with 8 or more top-level statements (probability 0.5).
 
-```go
-// Before:
-key := "sk-proj-FAKE-KEY-1234567890abcdef"
+### 15. Basic Block Reordering
 
-// After:
-key := ("sk-pr" + "oj-FA" + "KE-KE" + "Y-123" + "45678" + "90abc" + "def")
-```
+Swaps `if` and `else` bodies under a negated condition. Shuffles the clauses of a `switch` only if the cases are distinct integer or string constants and no clause has `fallthrough`. A string case that String Encryption changed is not a constant, so that `switch` keeps its order.
 
-Ensures `strings` on the binary cannot find contiguous sensitive values like API keys, GPG keys, or connection strings. Skips import paths and strings with escape sequences.
+### 16. Fake Function Signatures
 
-### 16. Function Splitting
+Appends 2-5 dead `//go:noinline` functions to each file.
 
-Splits function bodies with 8+ statements into fragments dispatched via a state machine.
+### 17. Declaration Order
 
-### 17. Basic Block Reordering
-
-Swaps if/else branches (negating conditions) and shuffles switch cases randomly.
-
-### 18. Fake Function Signatures
-
-Injects 2-5 realistic-but-dead `//go:noinline` functions per file to confuse disassembler function boundary detection.
+Permutes the function declarations of each file. `init` functions and other declarations keep their positions.
 
 ## Runtime Protection Packages
 
@@ -547,10 +537,16 @@ Flags:
   -indirect          Indirect function dispatch (default true)
   -bogus-cfg         Bogus control-flow injection (default true)
   -flatten           Control-flow flattening (default true)
-   -vm                Virtualize simple functions into VM bytecode (default true)
+  -vm                Virtualize simple functions into VM bytecode (default true)
   -buildid           Inject unique build ID constant (default true)
   -anti-disasm       Inject anti-disassembly junk variables (default true)
-  -junk-strings      Inject fake strings to dilute strings output (default true)
+  -junk-strings      Inject fake strings into the source (default true)
+  -splice            Splice function bodies into fragments (default true)
+  -funcsplit         Split functions into state-machine fragments (default true)
+  -bbreorder         Reorder if/else bodies and switch clauses (default true)
+  -constblind        Blind integer constants (default true)
+  -mba               Apply MBA substitutions (default true)
+  -fakesigs          Inject fake functions (default true)
   -seed int          Build seed for polymorphic output (0 = use current timestamp)
 ```
 
@@ -610,7 +606,7 @@ make verify
 
 | Package | Tests | Focus |
 |---|---|---|
-| `internal/transform` | 28 | MBA, constant blinding, fake signatures, function splitting, basic-block reorder, opaque predicates, junk strings, splice, dead code |
+| `internal/transform` | differential and unit | Transforms `testdata/corpus` with all passes and with each pass alone, builds it, and compares the output with the original (`OBF_SEEDS` sets the number of seeds) |
 | `pkg/strenc` | 7 | Per-binary key derivation, XOR stream, seed determinism |
 | `pkg/stringcrypt` | 7 | CFB mode round-trip, padding, tamper detection |
 | `pkg/pageman` | 14 | Page alignment, mprotect guards, size math, write-after-guard |
@@ -652,7 +648,7 @@ Note: `make vet` runs `go vet -unsafeptr=false` — a legitimate `uintptr→poin
 
 ## Limitations
 
-- **Text-based transformation:** The transformer operates on source text, not Go AST. This limits what can be reliably transformed (e.g., type inference for variable hoisting is heuristic).
+- **Behaviour:** The type check does not prove equal behaviour. Test the transformed program. Line numbers, stack traces and allocation behaviour change.
 - **Garble required:** Stage 2 depends on `mvdan.cc/garble` for name mangling, literal encryption, and binary stripping.
 - **Simple function virtualization only:** The VM currently handles len-comparisons and arithmetic. Complex control flow is not virtualized.
 - **Windows:** the runtime packages are compile-checked and the PE hash is tested on cross-built files; nothing has run on Windows.
