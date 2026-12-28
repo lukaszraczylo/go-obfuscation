@@ -363,61 +363,77 @@ Injects 2-5 realistic-but-dead `//go:noinline` functions per file to confuse dis
 Hides syscall numbers from static analysis using XOR-encoded dispatch.
 
 - **Encoding:** Each syscall number is XOR'd with a random `uint64` dispatch key generated once via `sync.Once`
-- **Linux (`syscall_linux.go`):** Wraps `ptrace` (101), `getpid` (39), `kill` (62), `open` (2), `close` (3), `read` (0), `lseek` (8), `mmap` (9), `mprotect` (10) via `syscall.RawSyscall`
-- **Darwin (`syscall_darwin.go`):** Real implementations via encoded SYS_* constants using `syscall.RawSyscall6` — `ptrace`, `sysctl`, `kill`, `getpid`, `mmap`, `mprotect`
-- **Windows (`syscall_windows.go`):** `NtQueryInformationProcess`, `NtSetInformationThread` via `ntdll.dll` LazyDLL; `kernel32` ops; `NtProtectVirtualMemory` for mprotect
+- **Linux (`syscall_linux.go`):** Wraps `ptrace`, `getpid`, `kill`, `openat`, `close`, `read`, `lseek`, `mmap`, `mprotect` with the `syscall.SYS_*` numbers of the target architecture (tested on amd64 and arm64)
+- **Darwin (`syscall_darwin.go`):** Encoded `syscall.SYS_*` numbers for `ptrace`, `getpid`, `kill`, `open`, `close`, `read`, `lseek`, `mmap`, `mprotect`
+- **Windows (`syscall_windows.go`):** `NtQueryInformationProcess`, `NtSetInformationThread` via `ntdll.dll` LazyDLL; `kernel32` ops; `NtProtectVirtualMemory` for mprotect. No syscall numbers are used or hidden. Compile-checked only
 
 The anti-debugging package uses these for stealthy `/proc/self/mem` and `/proc/self/maps` access.
 
 ### Anti-Debugging (`pkg/antidebug`)
 
-**`Check()` runs all detection methods:**
+**`Check()` runs these probes and returns the first detection as an error:**
 
-| Check | Platform | Description |
+| Probe | Platform | Description |
 |-------|----------|-------------|
 | `checkPtrace()` | Linux | Reads `/proc/self/status` for non-zero `TracerPid` |
-| `checkPtrace()` | Darwin | `sysctl` P_TRACED flag check + `ptrace(PT_DENY_ATTACH)` |
+| `checkPtrace()` | Darwin | `sysctl` P_TRACED flag. A failed query is an error |
+| `checkPtrace()` | Windows | `IsDebuggerPresent`, `CheckRemoteDebuggerPresent`, `NtQueryInformationProcess` (debug port, debug object, debug flags) |
 | `disableCoreDump()` | Linux | Writes "0" to `/proc/self/coredump_filter` |
 | `checkTiming()` | All | 1M loop iterations must complete in <200ms (detects single-stepping) |
-| `checkEnv()` | All | Checks for `GODEBUG`, `DELVE_LISTENER`, `DEBUGINFOD_URL`, `RR_LOG_FILE`, `_JAVA_OPTIONS`, `LD_PRELOAD`, `DYLD_INSERT_LIBRARIES` |
-| `checkParentProcess()` | Linux | Reads `/proc/<ppid>/comm`, matches against 12 debugger names |
-| `checkFunctionPrologues()` | Linux | Reads `/proc/self/mem` at function addresses, checks for JMP hooks (0xE9, 0xEB, 0xFF 0x25) and INT3 breakpoints (0xCC) |
-| `scanForBreakpoints()` | Linux | Parses `/proc/self/maps`, reads executable regions, flags ≥8 consecutive 0xCC bytes |
-| `checkHardwareBreakpoints()` | Linux | Reads DR0-DR7 debug registers via ptrace child process |
-| `checkHardwareBreakpoints()` | Windows | `GetThreadContext` with `CONTEXT_DEBUG_REGISTERS` flag |
-| `checkSignalTrap()` | Linux/Darwin | SIGTRAP self-send; if handler doesn't fire, debugger intercepted it |
-| `checkReturnAddresses()` | All | Verifies stack PCs are within binary's code section; flags frida/dynamorio/hook names |
-| Windows anti-debug | Windows | 5 API-based checks + PEB direct read + hardware BP scan + ThreadHideFromDebugger |
-| Hook detection | Darwin | Function prologue scanning via reflect pointers, ARM64 B/BR hook detection, INT3 cluster scanning |
-| Hook detection | Windows | `ReadProcessMemory` prologue scanning |
-| Integrity check | Windows | PE `.text` section SHA-256 hashing via `debug/pe` |
+| `checkEnv()` | All | `GODEBUG`, `DELVE_LISTENER`, `DEBUGINFOD_URL`, `RR_LOG_FILE`, `_JAVA_OPTIONS`; `LD_PRELOAD` on Linux; `DYLD_*` on Darwin. The error names the variable, not its value |
+| `checkParentProcess()` | Linux | Reads `/proc/<ppid>/comm`, matches against 13 debugger names |
+| `CheckHooks()` | All | Reads the first 8 bytes of `os.Exit`, `runtime.Goexit`, `fmt.Printf` and `os.ReadFile`; flags x86 JMP/INT3 on amd64, and B, BR, LDR+BR and BRK on arm64 |
+
+`Check()` does not run any other probe. It does not use hardware breakpoint registers, the PEB, a SIGTRAP self-send or return address checks. The package holds unexported, untested code for those; nothing calls it. `CheckHardwareBreakpoints()` returns `false` on Darwin and Windows, and on Linux it returns an error because it does not attach to a process.
+
+`antidebug` builds for linux/amd64, linux/arm64, darwin/arm64 and windows/amd64. The Windows code is compile-checked only; it has not run on Windows.
 
 **Background goroutines:**
-- `AntiAttach()` — polls `checkPtrace()` every 500ms, exits with code 66 on detection
-- `AntiDump()` — re-disables core dumps every 2s
+- `AntiAttach()` — polls `checkPtrace()` every 500ms, exits with code 66 on detection. On Darwin it first calls `ptrace(PT_DENY_ATTACH)`. On Windows it calls `ThreadHideFromDebugger`, which hides one OS thread only
+- `AntiDump()` — re-disables core dumps every 2s (Linux only; a no-op elsewhere)
 
-All `/proc` reads use `syscallobf` raw syscalls to avoid `os.Open` hooks.
+The Linux `/proc` reads use `syscallobf` raw syscalls to avoid `os.Open` hooks.
+
+Probes fail open: a probe that cannot read its input reports nothing. The Darwin `sysctl` probe is the exception.
 
 ### Binary Integrity (`pkg/integrity`)
 
-Verifies the binary hasn't been tampered with at runtime.
+Compares the code in the executable file with an expected SHA-256.
 
-- **Linux:** SHA-256 of the `.text` ELF section (via `debug/elf`)
-- **macOS:** SHA-256 of the `__text` Mach-O section (via `debug/macho`)
-- **Fallback:** SHA-256 of the entire file
+| Format | Hashed bytes |
+|--------|--------------|
+| ELF | Entry point and every executable `PT_LOAD` segment (section headers are ignored) |
+| Mach-O | Header, load commands and instruction sections. The UUID, code signature location and `__LINKEDIT` sizes are masked, so `codesign` can re-sign the binary |
+| PE | Entry point and every executable section |
+
+The format comes from the file, so `inthash` can hash a binary for another OS.
 
 **Usage:**
 ```go
-// After building, compute hash:
-// go run ./cmd/inthash ./mybinary
+var expectedHash string // set by the second build
 
-integrity.SetExpectedHashHex("03b1b8341708322379195b1d4427fb15...")
+integrity.SetExpectedHashHex(expectedHash)
 integrity.StartMonitor(30*time.Second, func(err error) {
     // tamper detected
 })
 ```
 
-`StartMonitor` spawns a goroutine that verifies the hash at the given interval (with random initial jitter). Exits with code 66 on mismatch.
+```bash
+# Build with a 64-character placeholder, hash, then build again with the hash.
+go build -ldflags="-buildid= -X main.expectedHash=$(printf '0%.0s' $(seq 64))" -o app .
+go run ./cmd/inthash app
+go build -ldflags="-buildid= -X main.expectedHash=<hash>" -o app .
+```
+
+`-buildid=` is required: the Go build ID lies inside the hashed code and changes with the embedded value.
+
+`Verify()` returns `nil` when no hash is set. `StartMonitor` spawns a goroutine that verifies at the given interval (with random initial jitter) and exits with code 66 on mismatch.
+
+**Limits.** This raises analysis cost only. It does not detect:
+- patches in memory
+- changes to data, including read-only data and the expected hash itself
+- a patched copy of the check
+- on Darwin and Windows, a pristine file renamed over the path of the running process (Linux reads `/proc/self/exe`, the running inode; emulators such as Rosetta reopen it by path)
 
 ### Encrypted Memory (`pkg/pageman`)
 
@@ -426,30 +442,32 @@ integrity.StartMonitor(30*time.Second, func(err error) {
 **Features:**
 - Random 32-byte key per buffer
 - XOR encryption with per-byte key rotation (`rotateKey(b, pos) = b<<shift | b>>(8-shift)` where `shift = (pos*3+7)%8`)
-- `Access(fn)` — auto-unlock, execute callback with plaintext, auto-relock
+- `Access(fn)` — auto-unlock, execute callback with plaintext, auto-relock, also when the callback panics. The callback must not call methods of the same buffer (deadlock)
 - `Close()` — zeros all data and key material
 - Thread-safe via `sync.Mutex`
 
 **Guard goroutine (`guard.go`):**
 - Watches multiple `SecureBuffer`s
-- `enforceAutoLock()` — re-locks buffers that exceeded their `autoLock` duration
+- `enforceAutoLock()` — re-locks buffers that exceeded their `autoLock` duration; a buffer in use is skipped until the next tick
 - `checkMapsTampering()` — compares `/proc/self/maps` snapshots; force-locks all buffers if the memory map changed (detects debugger attachment / memory mapping modifications)
 
 ### Frida/DBI Detection (`pkg/antidbi`)
 
 Detects Dynamic Binary Instrumentation frameworks (Frida, DynamoRIO, Intel Pin).
 
-| Method | Platform | Description |
-|--------|----------|-------------|
-| Memory maps | Linux | Scans `/proc/self/maps` for frida-agent, frida-gadget, dynamorio, libpin |
-| Unix sockets | Linux | Scans `/proc/net/unix` for frida/linjector entries |
-| Frida port | All | TCP connect to 127.0.0.1:27042 (Frida default) |
-| Thread names | Linux | Reads `/proc/self/task/*/comm` for gmain, frida |
-| Loaded images | Darwin | Checks DYLD_INSERT_LIBRARIES + scans lib dirs for frida dylibs |
-| Mach ports | Darwin | Checks for re.frida.server, re.frida.agent Mach ports |
-| Environment | All | Checks LD_PRELOAD, DYLD_* vars for frida/dynamorio/pin |
+| Method | Platform | Description | `AntiAttach` |
+|--------|----------|-------------|--------------|
+| Memory maps | Linux | Scans `/proc/self/maps` for frida-agent, frida-gadget, frida:rpc, linjector, dynamorio, libpin | Yes |
+| Unix sockets | Linux | Scans `/proc/net/unix` for frida/linjector entries | Yes |
+| Frida port | All | TCP connect to 127.0.0.1:27042 (Frida default) | Yes |
+| Thread names | Linux | Reads `/proc/self/task/*/comm` for frida, gum-js-loop, linjector | Yes |
+| Temp files | Linux | Names in `/tmp` that start with frida-, linjector- or gum- | No |
+| Loaded images | Darwin | Checks DYLD_INSERT_LIBRARIES + scans lib dirs for frida dylibs | Yes |
+| Environment | Linux, Darwin | Checks LD_PRELOAD or DYLD_* values | Darwin only |
 
-`AntiAttach()` background goroutine polls every 500ms and exits on detection.
+`gmain` and `gdbus` are not signatures, because every GLib program has threads with those names. `AntiAttach` leaves out the `/tmp` scan, because any local user can create a matching file. There is no Mach port probe: it needs cgo. On Windows only the port probe runs.
+
+`AntiAttach()` polls every 500ms and exits with code 66 on detection.
 
 ### VM Environment Detection (`pkg/antivm`)
 
@@ -494,6 +512,8 @@ Corrupts the `.gopclntab` section — the #1 tool for Go binary reverse engineer
 - XOR-encrypts function name strings with a random key
 - Optionally scrambles magic header bytes and injects fake entries
 
+**Go 1.27 limit:** the package does not recognise the pclntab header of Go 1.27 binaries. Name encryption returns an error, and `RuntimeCorrupt` does not work. Do not call `RuntimeCorrupt` on macOS: it also uses link-time addresses without the ASLR slide.
+
 **Runtime (`RuntimeCorrupt`):**
 - Reads `/proc/self/exe` (Linux) or binary path (macOS)
 - Parses ELF/Mach-O headers in memory to locate pclntab
@@ -507,6 +527,8 @@ Destroys Go type metadata that tools like Ghidra's Go type recovery depend on.
 - **`.typelink`** section: Zeroed out (type linkage info)
 - **`.itablink`** section: XOR-encrypted (interface method tables)
 - **pclntab names:** Type name strings encrypted via mprotect + XOR
+
+**Go 1.27 limit:** Go 1.27 binaries have no `.typelink` or `.itablink` section and use a pclntab header that this package does not recognise, so none of the three steps above takes effect.
 
 **Warning:** Degrades reflection and panic output. Call during `init()` after the runtime has used type info for setup.
 
@@ -592,14 +614,14 @@ make verify
 | `pkg/strenc` | 7 | Per-binary key derivation, XOR stream, seed determinism |
 | `pkg/stringcrypt` | 7 | CFB mode round-trip, padding, tamper detection |
 | `pkg/pageman` | 14 | Page alignment, mprotect guards, size math, write-after-guard |
-| `pkg/integrity` | 14 | SHA-256 of binary, hash hex round-trip, `ClearExpectedHash` for runtime toggling |
+| `pkg/integrity` | 21 | Embedded hash across ELF, Mach-O and PE, patched and repointed binaries, replaced file, hex round-trip |
 | `pkg/pclntab` | 12 | `readUint` bounds (incl. negative offset), parser validation, scramble, corrupt, encrypt |
 | `pkg/antisandbox` | 6 | Hostname/MAC lists, `Check`/`CheckNetwork` delegation, no-panic on non-Linux |
 | `pkg/antiemul` | 6 | `Check`/`checkCoreCount`/`checkMemory`/`checkUptime`/`checkTiming` no-panic; 1M-iter timing guard |
 | `pkg/vm` | 21 | Arithmetic, bitwise, comparisons, jumps, callouts, determinism, junk opcodes |
 | `pkg/syscallobf` | 3 | Syscall number resolution, table integrity |
 
-Packages without tests: `pkg/antidbi`, `pkg/antidebug`, `pkg/antivm`, `pkg/typewipe`, `cmd/*`. These rely on the platform-specific or runtime-coupled nature of their operations.
+Packages without tests: `cmd/demoapp`, `cmd/inthash`. Linux-only tests (`antidbi`, `typewipe`) run only on Linux.
 
 ### Makefile Targets
 
@@ -620,11 +642,11 @@ make fmt         # gofmt -w on all sources (skips build/)
 make clean       # Remove build artifacts
 ```
 
-Note: `make vet` runs `go vet -unsafeptr=false` — the only legitimate `uintptr→pointer` conversion in the project is the darwin antidebug hook in `pkg/antidebug/antidebug_hook_darwin.go`, which reads function prologues for debugger detection.
+Note: `make vet` runs `go vet -unsafeptr=false` — a legitimate `uintptr→pointer` conversion is the darwin antidebug hook in `pkg/antidebug/antidebug_hook_darwin.go`, which reads function prologues for debugger detection.
 
 ## Requirements
 
-- Go 1.26.3+ (darwin/arm64 or linux/amd64)
+- Go 1.27+. Tested on darwin/arm64, linux/amd64 and linux/arm64; windows/amd64 and darwin/amd64 are compile-checked only
 - `garble` v0.18.0 (`go install mvdan.cc/garble@v0.18.0`)
 - No external Go dependencies (stdlib only)
 
@@ -633,4 +655,4 @@ Note: `make vet` runs `go vet -unsafeptr=false` — the only legitimate `uintptr
 - **Text-based transformation:** The transformer operates on source text, not Go AST. This limits what can be reliably transformed (e.g., type inference for variable hoisting is heuristic).
 - **Garble required:** Stage 2 depends on `mvdan.cc/garble` for name mangling, literal encryption, and binary stripping.
 - **Simple function virtualization only:** The VM currently handles len-comparisons and arithmetic. Complex control flow is not virtualized.
-- **Windows integrity check:** PE `.text` section hashing works but is less battle-tested than ELF/Mach-O paths.
+- **Windows:** the runtime packages are compile-checked and the PE hash is tested on cross-built files; nothing has run on Windows.
