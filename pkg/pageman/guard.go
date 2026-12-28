@@ -63,20 +63,17 @@ func (g *Guard) loop() {
 	}
 }
 
-func (g *Guard) enforceAutoLock() {
+// snapshot copies the watch list so that no buffer lock is taken under g.mu.
+func (g *Guard) snapshot() []*SecureBuffer {
 	g.mu.Lock()
-	bufs := make([]*SecureBuffer, len(g.buffers))
-	copy(bufs, g.buffers)
-	g.mu.Unlock()
+	defer g.mu.Unlock()
+	return append([]*SecureBuffer(nil), g.buffers...)
+}
 
+func (g *Guard) enforceAutoLock() {
 	now := time.Now()
-	for _, buf := range bufs {
-		if buf.IsClosed() || buf.IsLocked() {
-			continue
-		}
-		if now.Sub(buf.LastAccess()) > buf.AutoLockDuration() {
-			buf.forceLock()
-		}
+	for _, buf := range g.snapshot() {
+		buf.lockIfExpired(now)
 	}
 }
 
@@ -87,13 +84,9 @@ func (g *Guard) checkMapsTampering(prev []byte) []byte {
 	}
 
 	if prev != nil && !equalBytes(prev, current) {
-		g.mu.Lock()
-		for _, buf := range g.buffers {
-			if !buf.IsClosed() && !buf.IsLocked() {
-				buf.forceLock()
-			}
+		for _, buf := range g.snapshot() {
+			buf.forceLock()
 		}
-		g.mu.Unlock()
 	}
 
 	result := make([]byte, len(current))

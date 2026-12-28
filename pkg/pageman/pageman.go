@@ -79,30 +79,27 @@ func (sb *SecureBuffer) Unlock() error {
 	return nil
 }
 
+// Access runs fn on the plaintext and re-locks the buffer, also when fn panics.
+// fn runs under the buffer lock: a call to a method of this buffer deadlocks.
 func (sb *SecureBuffer) Access(fn func([]byte)) error {
 	sb.mu.Lock()
+	defer sb.mu.Unlock()
 
 	if sb.closed {
-		sb.mu.Unlock()
 		return ErrClosed
 	}
 
-	wasLocked := sb.locked
-	if wasLocked {
+	if sb.locked {
 		sb.decryptInPlace()
 		sb.locked = false
+		defer func() {
+			sb.encryptInPlace()
+			sb.locked = true
+		}()
 	}
 
 	sb.lastAccess = time.Now()
-
 	fn(sb.data)
-
-	if wasLocked {
-		sb.encryptInPlace()
-		sb.locked = true
-	}
-
-	sb.mu.Unlock()
 	return nil
 }
 
@@ -150,6 +147,22 @@ func (sb *SecureBuffer) forceLock() {
 	defer sb.mu.Unlock()
 
 	if sb.closed || sb.locked {
+		return
+	}
+
+	sb.encryptInPlace()
+	sb.locked = true
+}
+
+// lockIfExpired skips a buffer that is in use, so that one long Access does not
+// stall the Guard.
+func (sb *SecureBuffer) lockIfExpired(now time.Time) {
+	if !sb.mu.TryLock() {
+		return
+	}
+	defer sb.mu.Unlock()
+
+	if sb.closed || sb.locked || now.Sub(sb.lastAccess) <= sb.autoLock {
 		return
 	}
 
