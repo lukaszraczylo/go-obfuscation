@@ -138,7 +138,7 @@ func (p *pkg) warnAt(warn func(string), pos token.Pos, msg string) {
 func (t *Transformer) passStrings(p *pkg) error {
 	var plaintexts []string
 	index := map[string]int{}
-	fn := t.name("decStr")
+	fn := t.name()
 
 	for _, u := range p.units {
 		p.constantSites(u.file, func(e ast.Expr, tv types.TypeAndValue) {
@@ -185,8 +185,8 @@ func (t *Transformer) passStrings(p *pkg) error {
 		return err
 	}
 	h := p.host()
-	p.addImport(h, fn+"_sync", "sync")
-	p.addImport(h, fn+"_strenc", strencPath)
+	p.addImport(h, "_"+fn+"s", "sync")
+	p.addImport(h, "_"+fn+"e", strencPath)
 	h.tail = append(h.tail, code)
 	return nil
 }
@@ -201,8 +201,8 @@ func (t *Transformer) stringPool(fn string, plaintexts []string) (string, error)
 	masterKey := strenc.DeriveMasterKey(seed)
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "var (\n\t%[1]s_once %[1]s_sync.Once\n\t%[1]s_pool *%[1]s_strenc.Pool\n)\n\n", fn)
-	fmt.Fprintf(&b, "//go:noinline\nfunc %[1]s(i int) string {\n\t%[1]s_once.Do(func() {\n\t\t%[1]s_pool = %[1]s_strenc.NewPool([32]byte{%[2]s}, []%[1]s_strenc.Entry{\n",
+	fmt.Fprintf(&b, "var (\n\t%[1]so _%[1]ss.Once\n\t%[1]sp *_%[1]se.Pool\n)\n\n", fn)
+	fmt.Fprintf(&b, "//go:noinline\nfunc %[1]s(i int) string {\n\t%[1]so.Do(func() {\n\t\t%[1]sp = _%[1]se.NewPool([32]byte{%[2]s}, []_%[1]se.Entry{\n",
 		fn, byteList(seed[:]))
 	for _, pt := range plaintexts {
 		padded := make([]byte, (encLenPrefix+len(pt)+encPadBlock-1)/encPadBlock*encPadBlock)
@@ -224,7 +224,7 @@ func (t *Transformer) stringPool(fn string, plaintexts []string) (string, error)
 		entry := encryptEntryGCM(string(padded), subkey, iv)
 		fmt.Fprintf(&b, "\t\t\t{Ciphertext: []byte{%s}, IV: [16]byte{%s}},\n", byteList(entry.Ciphertext), byteList(entry.IV[:]))
 	}
-	fmt.Fprintf(&b, "\t\t})\n\t})\n\tb := %[1]s_pool.GetString(i)\n\tif len(b) < %[2]d {\n\t\tpanic(\"string pool: decryption failed\")\n\t}\n\tn := int(b[0]) | int(b[1])<<8 | int(b[2])<<16 | int(b[3])<<24\n\treturn b[%[2]d : %[2]d+n]\n}\n",
+	fmt.Fprintf(&b, "\t\t})\n\t})\n\tb := %[1]sp.GetString(i)\n\tif len(b) < %[2]d {\n\t\tpanic(\"string pool: decryption failed\")\n\t}\n\tn := int(b[0]) | int(b[1])<<8 | int(b[2])<<16 | int(b[3])<<24\n\treturn b[%[2]d : %[2]d+n]\n}\n",
 		fn, encLenPrefix)
 	return b.String(), nil
 }
@@ -294,7 +294,7 @@ func hasDirective(fd *ast.FuncDecl) bool {
 }
 
 func (t *Transformer) passConstBlind(p *pkg) error {
-	fn := t.name("blind")
+	fn := t.name()
 	used := false
 	p.forEachBody(func(u *unit, fd *ast.FuncDecl) {
 		p.constantSites(fd.Body, func(e ast.Expr, tv types.TypeAndValue) {
@@ -404,7 +404,6 @@ func (p *pkg) callFollows(e ast.Expr, stack []ast.Node) bool {
 }
 
 func (t *Transformer) passMBA(p *pkg) error {
-	prefix := t.name("mba")
 	used := map[string]string{}
 	p.forEachBody(func(u *unit, fd *ast.FuncDecl) {
 		ast.PreorderStack(fd.Body, nil, func(n ast.Node, stack []ast.Node) bool {
@@ -429,7 +428,7 @@ func (t *Transformer) passMBA(p *pkg) error {
 				return true
 			}
 			i := t.rng.Intn(len(identities))
-			name := fmt.Sprintf("%s_%d_%d", prefix, be.Op, i)
+			name := t.name()
 			used[name] = identities[i]
 			p.replace(u, be.Pos(), be.End(), func() string {
 				return name + "[" + typ + "](" + p.text(u, be.X) + ", " + p.text(u, be.Y) + ")"

@@ -15,17 +15,15 @@ import (
 )
 
 type fakeFuncTemplate struct {
-	bodyGen     func(rng *rand.Rand, argName string) string
-	namePattern string
-	params      string
-	returnType  string
+	bodyGen    func(rng *rand.Rand, argName string) string
+	params     string
+	returnType string
 }
 
 var fakeFuncTemplates = []fakeFuncTemplate{
 	{
-		namePattern: "_initAuth_obf",
-		params:      "token string",
-		returnType:  "bool",
+		params:     "token string",
+		returnType: "bool",
 		bodyGen: func(rng *rand.Rand, arg string) string {
 			v1 := stringcrypt.RandomIdent("_v", 3)
 			v2 := stringcrypt.RandomIdent("_v", 3)
@@ -34,9 +32,8 @@ var fakeFuncTemplates = []fakeFuncTemplate{
 		},
 	},
 	{
-		namePattern: "_parseConfig_obf",
-		params:      "data []byte",
-		returnType:  "int",
+		params:     "data []byte",
+		returnType: "int",
 		bodyGen: func(rng *rand.Rand, arg string) string {
 			v1 := stringcrypt.RandomIdent("_c", 3)
 			v2 := stringcrypt.RandomIdent("_c", 3)
@@ -45,9 +42,8 @@ var fakeFuncTemplates = []fakeFuncTemplate{
 		},
 	},
 	{
-		namePattern: "_validateKey_obf",
-		params:      "key string, size int",
-		returnType:  "bool",
+		params:     "key string, size int",
+		returnType: "bool",
 		bodyGen: func(rng *rand.Rand, arg string) string {
 			v1 := stringcrypt.RandomIdent("_k", 3)
 			v2 := stringcrypt.RandomIdent("_k", 3)
@@ -56,9 +52,8 @@ var fakeFuncTemplates = []fakeFuncTemplate{
 		},
 	},
 	{
-		namePattern: "_hashData_obf",
-		params:      "input []byte",
-		returnType:  "[32]byte",
+		params:     "input []byte",
+		returnType: "[32]byte",
 		bodyGen: func(rng *rand.Rand, arg string) string {
 			v1 := stringcrypt.RandomIdent("_h", 3)
 			return fmt.Sprintf("\tvar %s [32]byte\n\t_ = %s\n\tfor _i := range %s {\n\t\t%s[_i] = byte(_i)\n\t}\n\treturn %s",
@@ -66,9 +61,8 @@ var fakeFuncTemplates = []fakeFuncTemplate{
 		},
 	},
 	{
-		namePattern: "_encodePayload_obf",
-		params:      "buf []byte, offset int",
-		returnType:  "int",
+		params:     "buf []byte, offset int",
+		returnType: "int",
 		bodyGen: func(rng *rand.Rand, arg string) string {
 			v1 := stringcrypt.RandomIdent("_e", 3)
 			return fmt.Sprintf("\t_ = buf\n\t_ = offset\n\t%s := len(buf) + offset\n\treturn %s ^ %s",
@@ -76,9 +70,8 @@ var fakeFuncTemplates = []fakeFuncTemplate{
 		},
 	},
 	{
-		namePattern: "_checkPerms_obf",
-		params:      "uid int, gid int",
-		returnType:  "bool",
+		params:     "uid int, gid int",
+		returnType: "bool",
 		bodyGen: func(rng *rand.Rand, arg string) string {
 			v1 := stringcrypt.RandomIdent("_p", 3)
 			return fmt.Sprintf("\t%s := uid ^ gid\n\treturn %s > 0 && %s < 0 && uid == gid && uid != gid",
@@ -86,9 +79,8 @@ var fakeFuncTemplates = []fakeFuncTemplate{
 		},
 	},
 	{
-		namePattern: "_readStream_obf",
-		params:      "path string",
-		returnType:  "[]byte",
+		params:     "path string",
+		returnType: "[]byte",
 		bodyGen: func(rng *rand.Rand, arg string) string {
 			v1 := stringcrypt.RandomIdent("_r", 3)
 			v2 := stringcrypt.RandomIdent("_r", 3)
@@ -97,9 +89,8 @@ var fakeFuncTemplates = []fakeFuncTemplate{
 		},
 	},
 	{
-		namePattern: "_formatLog_obf",
-		params:      "level int, msg string",
-		returnType:  "string",
+		params:     "level int, msg string",
+		returnType: "string",
 		bodyGen: func(rng *rand.Rand, arg string) string {
 			v1 := stringcrypt.RandomIdent("_l", 3)
 			return fmt.Sprintf("\t_ = level\n\t%s := len(msg)\n\tif %s > 1000000 {\n\t\treturn \"\"\n\t}\n\treturn msg[:%s]",

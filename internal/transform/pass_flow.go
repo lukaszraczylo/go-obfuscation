@@ -83,7 +83,7 @@ func (t *Transformer) stateMachine(p *pkg, minStmts int, chance float64, groups 
 		}
 
 		n := min(groups(len(stmts)), len(stmts))
-		state := t.name("state")
+		state := t.name()
 		results := fd.Type.Results != nil && len(fd.Type.Results.List) > 0
 		order := t.rng.Perm(n)
 		p.replace(u, fd.Body.Pos(), fd.Body.End(), func() string {

@@ -87,7 +87,7 @@ func (t *Transformer) passIndirect(p *pkg) error {
 			results, ret = " ("+strings.Join(list, ", ")+")", "return "
 		}
 
-		wrapper := t.name("call")
+		wrapper := t.name()
 		wrappers[p.info.Defs[fd.Name]] = wrapper
 		u.tail = append(u.tail, fmt.Sprintf("//go:noinline\nfunc %s(%s)%s {\n\t%s_f := %s\n\t%s%s_f(%s%s)\n}",
 			wrapper, strings.Join(params, ", "), results, wrapper, name, ret, wrapper, strings.Join(args, ", "), variadic))
@@ -122,7 +122,7 @@ var vmLenOps = map[token.Token]string{
 // passVM replaces functions of the form "return len(s) OP n" and
 // "return a OP b" with bytecode for pkg/vm.
 func (t *Transformer) passVM(p *pkg) error {
-	alias := t.name("vm")
+	alias := "_" + t.name()
 	used := map[*unit]bool{}
 	p.forEachBody(func(u *unit, fd *ast.FuncDecl) {
 		body, ok := p.compileVM(u, fd, alias)
@@ -284,7 +284,7 @@ func (t *Transformer) passFakeSigs(p *pkg) error {
 		for _, i := range rng.Perm(len(fakeFuncTemplates))[:rng.Intn(4)+2] {
 			tmpl := fakeFuncTemplates[i]
 			u.tail = append(u.tail, fmt.Sprintf("//go:noinline\nfunc %s(%s) %s {\n%s\n}",
-				t.name(tmpl.namePattern), tmpl.params, tmpl.returnType, tmpl.bodyGen(rng, extractFirstArgName(tmpl.params))))
+				t.name(), tmpl.params, tmpl.returnType, tmpl.bodyGen(rng, extractFirstArgName(tmpl.params))))
 		}
 	}
 	return nil
@@ -294,7 +294,7 @@ func (t *Transformer) passBuildID(p *pkg) error {
 	for _, u := range p.units {
 		if strings.HasSuffix(u.name, "main.go") {
 			id := fmt.Sprintf("BUILD_%d_%08X", t.config.BuildSeed, t.rng.Int31())
-			u.tail = append(u.tail, fmt.Sprintf("var %s = %q\n\nvar _ = %[1]s", t.name("buildID"), id))
+			u.tail = append(u.tail, fmt.Sprintf("var %s = %q\n\nvar _ = %[1]s", t.name(), id))
 		}
 	}
 	return nil
@@ -320,7 +320,7 @@ var junkPool = []string{
 
 func (t *Transformer) passJunkStrings(p *pkg) error {
 	for _, u := range p.units {
-		name := t.name("junk")
+		name := t.name()
 		var b strings.Builder
 		b.WriteString("var " + name + " = [...]string{\n")
 		for range t.rng.Intn(6) + 4 {

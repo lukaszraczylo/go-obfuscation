@@ -85,16 +85,17 @@ func (t *Transformer) warn(msg string) {
 	}
 }
 
-// name returns an identifier that no earlier call returned.
-func (t *Transformer) name(kind string) string {
+// name returns an identifier that no earlier call returned. It is random, so the
+// symbol table does not tell what the declaration does.
+func (t *Transformer) name() string {
 	const letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 	for {
-		b := make([]byte, 8)
+		b := make([]byte, 10)
 		for i := range b {
 			b[i] = letters[t.rng.Intn(len(letters))]
 		}
-		n := "_" + strings.TrimPrefix(kind, "_") + "_" + string(b)
-		if !t.names[n] {
+		b[0] |= 'a' - 'A' // unexported
+		if n := string(b); !t.names[n] {
 			t.names[n] = true
 			return n
 		}
