@@ -7,6 +7,7 @@
 package smc
 
 import (
+	"bytes"
 	"fmt"
 
 	"github.com/lukaszraczylo/go-obfuscation/pkg/pageman"
@@ -48,7 +49,8 @@ func Execute(encrypted, key []byte) error {
 		return fmt.Errorf("smc: empty key")
 	}
 
-	sb := pageman.NewSecureBuffer(encrypted, 0)
+	// NewSecureBuffer zeroes its input, so it gets a copy.
+	sb := pageman.NewSecureBuffer(bytes.Clone(encrypted), 0)
 	defer sb.Close()
 
 	// First cycle: unlock -> decrypt in place (verify) -> relock.
@@ -74,14 +76,19 @@ func Execute(encrypted, key []byte) error {
 
 // ExecuteFunc calls fn after running it through a no-op encrypt/decrypt
 // cycle on a side buffer. MVP: the function is invoked normally; the
-// cycle just exercises the smc primitives around it.
-func ExecuteFunc(fn func(), key []byte) error {
+// cycle just exercises the smc primitives around it. A panic in fn is returned
+// as an error.
+func ExecuteFunc(fn func(), key []byte) (err error) {
 	// Build a synthetic payload, run the cycle, then call the function.
 	payload := []byte{0xDE, 0xAD, 0xBE, 0xEF}
-	if err := Execute(payload, key); err != nil {
-		return err
+	if cycleErr := Execute(payload, key); cycleErr != nil {
+		return cycleErr
 	}
-	defer func() { _ = recover() }()
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("smc: function panicked: %v", r)
+		}
+	}()
 	fn()
 	return nil
 }
