@@ -199,6 +199,9 @@ func (vm *VM) Step() bool {
 		fnID := int(arg)
 		if fn, ok := vm.callouts[fnID]; ok {
 			arity := int(vm.pop())
+			if arity < 0 || arity > vm.sp {
+				panic(fmt.Sprintf("vm: CALL arity %d exceeds stack depth %d", arity, vm.sp))
+			}
 			args := make([]int64, arity)
 			for i := arity - 1; i >= 0; i-- {
 				args[i] = vm.pop()
