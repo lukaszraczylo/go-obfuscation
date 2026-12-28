@@ -94,7 +94,7 @@ func checkRegistry() bool {
 }
 
 func checkWMI() bool {
-	out, err := exec.Command("wmic", "computersystem", "get", "model").Output()
+	out, err := exec.Command(wmicPath(), "computersystem", "get", "model").Output()
 	if err != nil {
 		return false
 	}
@@ -127,4 +127,16 @@ func checkSystemProfiler() bool {
 
 func checkIOKit() bool {
 	return false
+}
+
+// wmicPath asks the OS for the system directory, so that neither PATH nor
+// SystemRoot chooses which program answers the probe.
+func wmicPath() string {
+	var buf [syscall.MAX_PATH]uint16
+	proc := syscall.NewLazyDLL("kernel32.dll").NewProc("GetSystemDirectoryW")
+	n, _, _ := proc.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if n == 0 || n >= uintptr(len(buf)) {
+		return `C:\Windows\System32\wbem\wmic.exe`
+	}
+	return syscall.UTF16ToString(buf[:n]) + `\wbem\wmic.exe`
 }

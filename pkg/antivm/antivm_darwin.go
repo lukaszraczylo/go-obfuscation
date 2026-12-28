@@ -25,6 +25,12 @@ var vmMACPrefixes = []string{
 	"00:1c:42",
 }
 
+// Absolute paths keep PATH from choosing which program answers the probe.
+const (
+	systemProfiler = "/usr/sbin/system_profiler"
+	ioreg          = "/usr/sbin/ioreg"
+)
+
 func containsAny(s string, needles []string) bool {
 	for _, n := range needles {
 		if strings.Contains(s, n) {
@@ -54,7 +60,7 @@ func checkMAC() bool {
 }
 
 func checkSystemProfiler() bool {
-	out, err := exec.Command("system_profiler", "SPHardwareDataType").Output()
+	out, err := exec.Command(systemProfiler, "SPHardwareDataType").Output()
 	if err != nil {
 		return false
 	}
@@ -62,7 +68,7 @@ func checkSystemProfiler() bool {
 }
 
 func checkIOKit() bool {
-	out, err := exec.Command("ioreg", "-l").Output()
+	out, err := exec.Command(ioreg, "-l").Output()
 	if err != nil {
 		return false
 	}
