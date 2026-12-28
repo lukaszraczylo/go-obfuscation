@@ -3,6 +3,7 @@
 package antidebug
 
 import (
+	"encoding/binary"
 	"fmt"
 	"os"
 	"syscall"
@@ -16,6 +17,10 @@ const (
 	kernProcPID  = 1
 	pTraced      = 0x00000800
 	ptDenyAttach = 31
+
+	// struct kinfo_proc: sysctl fails with ENOMEM on a shorter buffer.
+	kinfoProcSize = 648
+	pFlagOffset   = 32
 )
 
 func checkPtrace() error {
@@ -27,30 +32,28 @@ func checkPtrace() error {
 	mib[2] = kernProcPID
 	mib[3] = int32(pid)
 
-	bufSize := uintptr(64)
-	buf := make([]byte, bufSize)
+	var kp [kinfoProcSize]byte
+	size := uintptr(len(kp))
 
 	_, _, errno := syscall.Syscall6(
-		uintptr(0x2000000+202),
+		syscall.SYS___SYSCTL,
 		uintptr(unsafe.Pointer(&mib[0])),
-		4,
-		uintptr(unsafe.Pointer(&buf[0])),
-		uintptr(unsafe.Pointer(&bufSize)),
+		uintptr(len(mib)),
+		uintptr(unsafe.Pointer(&kp[0])),
+		uintptr(unsafe.Pointer(&size)),
 		0,
 		0,
 	)
 
+	// An unanswered query is an error, so that the check fails closed.
 	if errno != 0 {
-		return nil
+		return fmt.Errorf("antidebug: cannot query process flags: %w", errno)
+	}
+	if size != kinfoProcSize {
+		return fmt.Errorf("antidebug: cannot query process flags: got %d bytes", size)
 	}
 
-	if bufSize < 36 {
-		return nil
-	}
-
-	pFlag := uint32(buf[32]) | uint32(buf[33])<<8 | uint32(buf[34])<<16 | uint32(buf[35])<<24
-
-	if pFlag&pTraced != 0 {
+	if binary.LittleEndian.Uint32(kp[pFlagOffset:])&pTraced != 0 {
 		return fmt.Errorf("antidebug: debugger detected via sysctl P_TRACED (pid=%d)", pid)
 	}
 
@@ -104,7 +107,7 @@ func checkEnv() error {
 
 	for _, v := range suspiciousVars {
 		if os.Getenv(v) != "" {
-			return fmt.Errorf("antidebug: suspicious env var %s=%s", v, os.Getenv(v))
+			return fmt.Errorf("antidebug: suspicious env var %s", v)
 		}
 	}
 	return nil
@@ -134,14 +137,4 @@ func AntiDump() {
 			_ = disableCoreDump()
 		}
 	}()
-}
-
-func CheckHooks() error {
-	if err := checkFunctionPrologues(); err != nil {
-		return err
-	}
-	if err := scanForBreakpoints(); err != nil {
-		return err
-	}
-	return nil
 }

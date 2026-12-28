@@ -19,6 +19,7 @@ var (
 	procNtSetInformationThread = ntdll.NewProc("NtSetInformationThread")
 	procOutputDebugStringW     = kernel32.NewProc("OutputDebugStringW")
 	procSetUnhandledException  = kernel32.NewProc("SetUnhandledExceptionFilter")
+	procGetCurrentThread       = kernel32.NewProc("GetCurrentThread")
 )
 
 const (
@@ -44,7 +45,7 @@ func checkPtrace() error {
 		return fmt.Errorf("antidebug: CheckRemoteDebuggerPresent detected debugger")
 	}
 
-	var port uint32
+	var port uintptr // the kernel rejects any other size
 	var returnLength uint32
 	ret, _, _ = procNtQueryInformationProc.Call(
 		uintptr(currentProc),
@@ -119,7 +120,12 @@ func checkPEB() error {
 		return fmt.Errorf("antidebug: PEB.BeingDebugged is set")
 	}
 
-	ntGlobalFlag := *(*uint32)(unsafe.Pointer(pebBase + 0xBC))
+	// NtGlobalFlag sits at 0xBC in the 64-bit PEB and at 0x68 in the 32-bit one.
+	offset := uintptr(0x68)
+	if unsafe.Sizeof(pebBase) == 8 {
+		offset = 0xBC
+	}
+	ntGlobalFlag := *(*uint32)(unsafe.Pointer(pebBase + offset))
 	const FLG_HEAP_ENABLE_TAIL_CHECK = 0x10
 	const FLG_HEAP_ENABLE_FREE_CHECK = 0x20
 	const FLG_HEAP_VALIDATE_PARAMETERS = 0x40
@@ -131,61 +137,10 @@ func checkPEB() error {
 	return nil
 }
 
-func checkHardwareBreakpoints() error {
-	type context struct {
-		ContextFlags      uint32
-		Dr0               uintptr
-		Dr1               uintptr
-		Dr2               uintptr
-		Dr3               uintptr
-		Dr6               uintptr
-		Dr7               uintptr
-		FloatSave         [112]byte
-		SegGs             uint32
-		SegFs             uint32
-		SegEs             uint32
-		SegDs             uint32
-		Edi               uintptr
-		Esi               uintptr
-		Ebx               uintptr
-		Edx               uintptr
-		Ecx               uintptr
-		Eax               uintptr
-		Ebp               uintptr
-		Eip               uintptr
-		SegCs             uint32
-		EFlags            uint32
-		Esp               uintptr
-		SegSs             uint32
-		ExtendedRegisters [512]byte
-	}
-
-	threadHandle, _ := syscall.GetCurrentThread()
-
-	var ctx context
-	ctx.ContextFlags = 0x00100010
-
-	procGetThreadContext := kernel32.NewProc("GetThreadContext")
-	ret, _, _ := procGetThreadContext.Call(
-		uintptr(threadHandle),
-		uintptr(unsafe.Pointer(&ctx)),
-	)
-	if ret == 0 {
-		return nil
-	}
-
-	if ctx.Dr0 != 0 || ctx.Dr1 != 0 || ctx.Dr2 != 0 || ctx.Dr3 != 0 {
-		return fmt.Errorf("antidebug: hardware breakpoints detected (dr0=0x%x dr1=0x%x dr2=0x%x dr3=0x%x)",
-			ctx.Dr0, ctx.Dr1, ctx.Dr2, ctx.Dr3)
-	}
-
-	return nil
-}
-
 func hideFromDebugger() {
-	threadHandle, _ := syscall.GetCurrentThread()
+	threadHandle, _, _ := procGetCurrentThread.Call()
 	procNtSetInformationThread.Call(
-		uintptr(threadHandle),
+		threadHandle,
 		threadHideFromDebugger,
 		0,
 		0,
@@ -223,7 +178,7 @@ func checkEnv() error {
 
 	for _, v := range suspiciousVars {
 		if os.Getenv(v) != "" {
-			return fmt.Errorf("antidebug: suspicious env var %s=%s", v, os.Getenv(v))
+			return fmt.Errorf("antidebug: suspicious env var %s", v)
 		}
 	}
 	return nil
@@ -253,14 +208,4 @@ func AntiDump() {
 			_ = disableCoreDump()
 		}
 	}()
-}
-
-func CheckHooks() error {
-	if err := checkFunctionPrologues(); err != nil {
-		return err
-	}
-	if err := scanForBreakpoints(); err != nil {
-		return err
-	}
-	return nil
 }

@@ -9,7 +9,7 @@ import (
 )
 
 func checkPtrace() error {
-	self, err := os.ReadFile("/proc/self/status")
+	self, err := readProcFile("/proc/self/status")
 	if err != nil {
 		return nil
 	}
@@ -69,7 +69,7 @@ func checkEnv() error {
 
 	for _, v := range suspiciousVars {
 		if os.Getenv(v) != "" {
-			return fmt.Errorf("antidebug: suspicious env var %s=%s", v, os.Getenv(v))
+			return fmt.Errorf("antidebug: suspicious env var %s", v)
 		}
 	}
 	return nil
@@ -82,7 +82,7 @@ func checkParentProcess() error {
 	}
 
 	commPath := fmt.Sprintf("/proc/%d/comm", ppid)
-	comm, err := os.ReadFile(commPath)
+	comm, err := readProcFile(commPath)
 	if err != nil {
 		return nil
 	}
@@ -121,14 +121,4 @@ func AntiDump() {
 			_ = disableCoreDump()
 		}
 	}()
-}
-
-func CheckHooks() error {
-	if err := checkFunctionPrologues(); err != nil {
-		return err
-	}
-	if err := scanForBreakpoints(); err != nil {
-		return err
-	}
-	return nil
 }

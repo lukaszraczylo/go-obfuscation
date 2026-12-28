@@ -1,3 +1,4 @@
+// Package antidebug detects debuggers and hooked functions.
 package antidebug
 
 func Check() error {
