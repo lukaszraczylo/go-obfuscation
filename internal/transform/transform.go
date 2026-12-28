@@ -1,3 +1,5 @@
+//lint:file-ignore U1000 The typed passes replaced the text passes in this file. Their removal needs the operator's approval.
+
 package transform
 
 import (
@@ -6,14 +8,17 @@ import (
 	"crypto/hmac"
 	cryptoRand "crypto/rand"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"go/ast"
-	"go/parser"
+	"go/build"
 	"go/token"
+	"io/fs"
 	"math/rand"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -66,14 +71,42 @@ func DefaultConfig() Config {
 }
 
 type Transformer struct {
-	config Config
-	rng    *rand.Rand
+	rng      *rand.Rand
+	names    map[string]bool
+	warnings []string
+	config   Config
 }
 
 func New(config Config) *Transformer {
 	return &Transformer{
 		config: config,
 		rng:    rand.New(rand.NewSource(config.BuildSeed)),
+		names:  map[string]bool{},
+	}
+}
+
+// Warnings returns what the runs left unchanged, one "where: why" line each.
+func (t *Transformer) Warnings() []string { return t.warnings }
+
+func (t *Transformer) warn(msg string) {
+	if !slices.Contains(t.warnings, msg) {
+		t.warnings = append(t.warnings, msg)
+	}
+}
+
+// name returns an identifier that no earlier call returned.
+func (t *Transformer) name(kind string) string {
+	const letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	for {
+		b := make([]byte, 8)
+		for i := range b {
+			b[i] = letters[t.rng.Intn(len(letters))]
+		}
+		n := "_" + strings.TrimPrefix(kind, "_") + "_" + string(b)
+		if !t.names[n] {
+			t.names[n] = true
+			return n
+		}
 	}
 }
 
@@ -84,141 +117,170 @@ type stringReplacement struct {
 	replExpr string
 }
 
-func (t *Transformer) TransformFile(srcPath, dstPath string) error {
-	src, err := os.ReadFile(srcPath)
-	if err != nil {
-		return fmt.Errorf("read %s: %w", srcPath, err)
+// run applies the enabled passes. The package is type-checked after each one.
+func (t *Transformer) run(p *pkg) error {
+	c := t.config
+	p.generated = t.names
+	passes := []struct {
+		apply   func(*pkg) error
+		name    string
+		enabled bool
+	}{
+		{t.passStrings, "strings", c.EncryptStrings},
+		// The VM matches single-return functions, so it runs before any body changes.
+		{t.passVM, "vm", c.VirtualizeFunctions},
+		{t.passOpaque, "opaque", c.InjectOpaquePreds},
+		{t.passDeadCode, "deadcode", c.InjectDeadCode},
+		{t.passBogus, "bogus-cfg", c.BogusControlFlow},
+		{t.passIndirect, "indirect", c.IndirectDispatch},
+		{t.passSplice, "splice", c.SpliceCode},
+		{t.passFlatten, "flatten", c.FlattenControl},
+		{t.passFuncSplit, "funcsplit", c.FunctionSplit},
+		{t.passReorder, "bbreorder", c.ReorderBasicBlocks},
+		// MBA needs call-free operands, so it runs before constant blinding.
+		{t.passMBA, "mba", c.ApplyMBA},
+		{t.passConstBlind, "constblind", c.ConstantBlind},
+		{t.passAntiDisasm, "anti-disasm", c.AntiDisassembly},
+		{t.passFakeSigs, "fakesigs", c.FakeSignatures},
+		{t.passBuildID, "buildid", c.InjectBuildID},
+		{t.passJunkStrings, "junk-strings", c.JunkStrings},
+		{t.passRandomize, "randomize", c.RandomizeOrder},
 	}
-
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, srcPath, src, parser.ParseComments)
-	if err != nil {
-		return fmt.Errorf("parse %s: %w", srcPath, err)
-	}
-
-	result := string(src)
-
-	if t.config.EncryptStrings {
-		result, err = t.transformStrings(fset, f, result)
-		if err != nil {
-			return fmt.Errorf("encrypt strings %s: %w", srcPath, err)
+	for _, pass := range passes {
+		if !pass.enabled {
+			continue
 		}
-		result = convertConstToVar(result)
-		result = SplitLongStrings(result)
+		if err := pass.apply(p); err != nil {
+			return fmt.Errorf("pass %s: %w", pass.name, err)
+		}
+		if err := p.apply(); err != nil {
+			return fmt.Errorf("pass %s produced code that does not type-check: %w", pass.name, err)
+		}
 	}
-
-	if t.config.InjectOpaquePreds {
-		result = t.injectOpaquePredicates(result)
-	}
-
-	if t.config.InjectDeadCode {
-		result = t.injectDeadCode(result)
-	}
-
-	if t.config.BogusControlFlow {
-		result = t.injectBogusControlFlow(result)
-	}
-
-	if t.config.IndirectDispatch {
-		result = t.indirectDispatch(result)
-	}
-
-	if t.config.SpliceCode {
-		result = t.spliceCode(result)
-	}
-
-	if t.config.FlattenControl {
-		result = t.flattenSimpleFunctions(result)
-	}
-
-	if t.config.FunctionSplit {
-		result = SplitFunctions(result)
-	}
-
-	if t.config.ReorderBasicBlocks {
-		result = ReorderBasicBlocks(result)
-	}
-
-	if t.config.ConstantBlind {
-		result = TransformConstants(result)
-	}
-
-	if t.config.ApplyMBA {
-		result = TransformMBA(result)
-	}
-
-	if t.config.FakeSignatures {
-		result = InjectFakeSignatures(result)
-	}
-
-	if t.config.InjectBuildID && strings.HasSuffix(srcPath, "main.go") {
-		result = t.injectBuildID(result)
-	}
-
-	if t.config.VirtualizeFunctions {
-		result = t.virtualizeFunctions(result)
-	}
-
-	if t.config.AntiDisassembly {
-		result = t.injectAntiDisassembly(result)
-	}
-
-	if t.config.JunkStrings {
-		result = t.injectJunkStrings(result)
-	}
-
-	if err := os.MkdirAll(filepath.Dir(dstPath), 0755); err != nil {
-		return fmt.Errorf("mkdir %s: %w", filepath.Dir(dstPath), err)
-	}
-
-	if err := os.WriteFile(dstPath, []byte(result), 0644); err != nil {
-		return fmt.Errorf("write %s: %w", dstPath, err)
-	}
-
 	return nil
 }
 
+type output struct {
+	path string
+	data []byte
+}
+
+// TransformFile transforms a file that forms a package on its own.
+func (t *Transformer) TransformFile(srcPath, dstPath string) error {
+	p, err := loadPackage(filepath.Dir(srcPath), []string{filepath.Base(srcPath)})
+	if err != nil {
+		return err
+	}
+	if err := t.run(p); err != nil {
+		return err
+	}
+	return writeOutputs([]output{{dstPath, p.units[0].src}})
+}
+
+// TransformDir transforms the tree at srcDir into dstDir, one package per
+// directory. Test files are left out. Nothing is written unless every package
+// transforms and type-checks. A symlink or other irregular entry is an error.
 func (t *Transformer) TransformDir(srcDir, dstDir string) error {
+	root, err := filepath.EvalSymlinks(srcDir)
+	if err != nil {
+		return fmt.Errorf("resolve %s: %w", srcDir, err)
+	}
+	if root, err = filepath.Abs(root); err != nil {
+		return fmt.Errorf("resolve %s: %w", srcDir, err)
+	}
+	dst, err := filepath.Abs(dstDir)
+	if err != nil {
+		return fmt.Errorf("resolve %s: %w", dstDir, err)
+	}
+	if rel, err := filepath.Rel(root, dst); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("destination %s is inside the source tree %s", dst, root)
+	}
+
+	var outputs []output
+	if err := t.transformTree(root, dst, false, &outputs); err != nil {
+		return err
+	}
+	return writeOutputs(outputs)
+}
+
+func (t *Transformer) transformTree(srcDir, dstDir string, verbatim bool, outputs *[]output) error {
 	entries, err := os.ReadDir(srcDir)
 	if err != nil {
 		return fmt.Errorf("readdir %s: %w", srcDir, err)
 	}
 
+	var sources []string
 	for _, entry := range entries {
-		srcPath := filepath.Join(srcDir, entry.Name())
-		dstPath := filepath.Join(dstDir, entry.Name())
+		name := entry.Name()
+		srcPath := filepath.Join(srcDir, name)
+		dstPath := filepath.Join(dstDir, name)
 
 		if entry.IsDir() {
-			if err := t.TransformDir(srcPath, dstPath); err != nil {
-				return err
+			// The go tool does not build these as part of the module.
+			skip := verbatim || name == "testdata" || name == "vendor" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
+			if subErr := t.transformTree(srcPath, dstPath, skip, outputs); subErr != nil {
+				return subErr
 			}
 			continue
 		}
-
-		if !strings.HasSuffix(entry.Name(), ".go") {
-			data, err := os.ReadFile(srcPath)
-			if err != nil {
-				return err
-			}
-			if err := os.MkdirAll(dstDir, 0755); err != nil {
-				return err
-			}
-			if err := os.WriteFile(dstPath, data, 0644); err != nil {
-				return err
-			}
-			continue
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("%s: symlinks and other irregular files are not allowed in the source tree", srcPath)
 		}
 
-		if strings.HasSuffix(entry.Name(), "_test.go") {
-			continue
+		if strings.HasSuffix(name, ".go") && !verbatim {
+			if strings.HasSuffix(name, "_test.go") {
+				continue
+			}
+			match, matchErr := build.Default.MatchFile(srcDir, name)
+			if matchErr != nil {
+				return fmt.Errorf("%s: %w", srcPath, matchErr)
+			}
+			if match {
+				sources = append(sources, name)
+				continue
+			}
+			if !strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "_") {
+				t.warn(srcPath + ": copied unchanged: excluded by build constraints for " + build.Default.GOOS + "/" + build.Default.GOARCH)
+			}
 		}
 
-		fmt.Printf("  transforming: %s\n", entry.Name())
-		if err := t.TransformFile(srcPath, dstPath); err != nil {
-			return fmt.Errorf("transform %s: %w", srcPath, err)
+		data, readErr := os.ReadFile(srcPath)
+		if readErr != nil {
+			return fmt.Errorf("read %s: %w", srcPath, readErr)
 		}
+		*outputs = append(*outputs, output{dstPath, data})
 	}
 
+	if len(sources) == 0 {
+		return nil
+	}
+	fmt.Printf("  transforming: %s (%s)\n", srcDir, strings.Join(sources, ", "))
+	p, err := loadPackage(srcDir, sources)
+	if err != nil {
+		return fmt.Errorf("load %s: %w", srcDir, err)
+	}
+	if err := t.run(p); err != nil {
+		return fmt.Errorf("transform %s: %w", srcDir, err)
+	}
+	for _, u := range p.units {
+		*outputs = append(*outputs, output{filepath.Join(dstDir, u.name), u.src})
+	}
+	return nil
+}
+
+func writeOutputs(outputs []output) error {
+	for _, o := range outputs {
+		if err := os.MkdirAll(filepath.Dir(o.path), 0755); err != nil { //nolint:gosec // the output is source code, not a secret
+			return fmt.Errorf("mkdir %s: %w", filepath.Dir(o.path), err)
+		}
+		// Replace rather than truncate, so a symlink at the destination is not followed.
+		if err := os.Remove(o.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("remove %s: %w", o.path, err)
+		}
+		if err := os.WriteFile(o.path, o.data, 0644); err != nil { //nolint:gosec // the output is source code, not a secret
+			return fmt.Errorf("write %s: %w", o.path, err)
+		}
+	}
 	return nil
 }
 

@@ -87,7 +87,11 @@ func main() {
 
 	start := time.Now()
 
-	if err := t.TransformDir(absSrc, absDst); err != nil {
+	err = t.TransformDir(absSrc, absDst)
+	for _, w := range t.Warnings() {
+		fmt.Fprintf(os.Stderr, "[transformer] warning: %s\n", w)
+	}
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "Transform failed: %v\n", err)
 		os.Exit(1)
 	}
