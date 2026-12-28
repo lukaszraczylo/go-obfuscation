@@ -61,3 +61,63 @@ func main() {
 		t.Errorf("same seed, different output:\nA: %s\nB: %s", a, b)
 	}
 }
+
+func TestTransformDirRejectsDestinationInSource(t *testing.T) {
+	const source = "package main\n\nfunc main() { println(1000) }\n"
+	link := func(t *testing.T, target, name string) string {
+		t.Helper()
+		if err := os.Symlink(target, name); err != nil {
+			t.Skip("symlinks unavailable: " + err.Error())
+		}
+		return name
+	}
+	// Each case returns the -src and -dst arguments for a tree at base/src.
+	cases := map[string]func(t *testing.T, base string) (string, string){
+		"same path": func(_ *testing.T, base string) (string, string) {
+			return base + "/src", base + "/src"
+		},
+		"link to source": func(t *testing.T, base string) (string, string) {
+			return base + "/src", link(t, base+"/src", base+"/link")
+		},
+		"new directory below a link": func(t *testing.T, base string) (string, string) {
+			return base + "/src", link(t, base+"/src", base+"/link") + "/new/deeper"
+		},
+		"both through a linked parent": func(t *testing.T, base string) (string, string) {
+			parent := link(t, base, filepath.Join(t.TempDir(), "parent"))
+			return parent + "/src", parent + "/src"
+		},
+		"linked directory in destination": func(t *testing.T, base string) (string, string) {
+			writeFile(t, base+"/src/sub/main.go", source)
+			writeFile(t, base+"/out/keep", "")
+			link(t, base+"/src/sub", base+"/out/sub")
+			return base + "/src", base + "/out"
+		},
+		"destination holds source": func(t *testing.T, base string) (string, string) {
+			writeFile(t, base+"/src/src/main.go", source)
+			return base + "/src", base
+		},
+		"other letter case": func(t *testing.T, base string) (string, string) {
+			if _, err := os.Stat(base + "/SRC"); err != nil {
+				t.Skip("case-sensitive file system")
+			}
+			return base + "/src", base + "/SRC"
+		},
+	}
+	for name, paths := range cases {
+		t.Run(name, func(t *testing.T) {
+			base := t.TempDir()
+			writeFile(t, base+"/src/main.go", source)
+			src, dst := paths(t, base)
+			if err := New(Config{ConstantBlind: true, BuildSeed: 1}).TransformDir(src, dst); err == nil {
+				t.Error("TransformDir accepted the destination")
+			}
+			data, err := os.ReadFile(base + "/src/main.go")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(data) != source {
+				t.Errorf("source changed:\n%s", data)
+			}
+		})
+	}
+}

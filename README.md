@@ -340,7 +340,7 @@ Swaps `if` and `else` bodies under a negated condition. Shuffles the clauses of 
 
 ### 16. Fake Function Signatures
 
-Appends 2-5 dead `//go:noinline` functions to each file.
+Appends 2-5 dead `//go:noinline` functions to each file. Nothing calls them, so the linker removes them. The functions are in the transformed source, not in the binary.
 
 ### 17. Declaration Order
 

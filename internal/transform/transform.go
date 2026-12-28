@@ -176,15 +176,57 @@ func (t *Transformer) TransformDir(srcDir, dstDir string) error {
 	if err != nil {
 		return fmt.Errorf("resolve %s: %w", dstDir, err)
 	}
-	if rel, err := filepath.Rel(root, dst); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("destination %s is inside the source tree %s", dst, root)
+	rootInfo, err := os.Stat(root)
+	if err != nil {
+		return fmt.Errorf("stat %s: %w", root, err)
+	}
+	if err := rejectInside(rootInfo, dst); err != nil {
+		return err
 	}
 
 	var outputs []output
 	if err := t.transformTree(root, dst, false, &outputs); err != nil {
 		return err
 	}
+	// A directory below dst can be a link into the source tree.
+	for _, o := range outputs {
+		if err := rejectInside(rootInfo, filepath.Dir(o.path)); err != nil {
+			return err
+		}
+	}
 	return writeOutputs(outputs)
+}
+
+// rejectInside fails if dir, or its deepest existing ancestor, is the source
+// root or lies below it. It compares files, not names, so links and letter case
+// do not hide the root.
+func rejectInside(root os.FileInfo, dir string) error {
+	existing := dir
+	for {
+		resolved, err := filepath.EvalSymlinks(existing)
+		if err == nil {
+			existing = resolved
+			break
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("resolve %s: %w", dir, err)
+		}
+		existing = filepath.Dir(existing)
+	}
+	for {
+		info, err := os.Stat(existing)
+		if err != nil {
+			return fmt.Errorf("resolve %s: %w", dir, err)
+		}
+		if os.SameFile(root, info) {
+			return fmt.Errorf("destination %s is inside the source tree", dir)
+		}
+		parent := filepath.Dir(existing)
+		if parent == existing {
+			return nil
+		}
+		existing = parent
+	}
 }
 
 func (t *Transformer) transformTree(srcDir, dstDir string, verbatim bool, outputs *[]output) error {
