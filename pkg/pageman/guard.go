@@ -8,10 +8,10 @@ import (
 )
 
 type Guard struct {
-	mu       sync.Mutex
+	stop     chan struct{}
 	buffers  []*SecureBuffer
 	interval time.Duration
-	stop     chan struct{}
+	mu       sync.Mutex
 	stopped  bool
 }
 

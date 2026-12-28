@@ -430,11 +430,11 @@ go build -ldflags="-buildid= -X main.expectedHash=<hash>" -o app .
 
 ### Encrypted Memory (`pkg/pageman`)
 
-`SecureBuffer` provides XOR-encrypted memory with automatic locking.
+`SecureBuffer` keeps a value encrypted in memory except while it is in use. A search of a core dump or memory image does not find the value. A debugger on the running process still can: it stops inside `Access`, or calls it.
 
 **Features:**
-- Random 32-byte key per buffer
-- XOR encryption with per-byte key rotation (`rotateKey(b, pos) = b<<shift | b>>(8-shift)` where `shift = (pos*3+7)%8`)
+- A new random key for each lock, split across three allocations and wiped on unlock
+- SHA-256 keystream in counter mode, so no expanded cipher key stays on the heap
 - `Access(fn)` — auto-unlock, execute callback with plaintext, auto-relock, also when the callback panics. The callback must not call methods of the same buffer (deadlock)
 - `Close()` — zeros all data and key material
 - Thread-safe via `sync.Mutex`
@@ -518,7 +518,7 @@ Corrupts the `.gopclntab` section — the #1 tool for Go binary reverse engineer
 Destroys Go type metadata that tools like Ghidra's Go type recovery depend on.
 
 - **`.typelink`** section: Zeroed out (type linkage info)
-- **`.itablink`** section: XOR-encrypted (interface method tables)
+- **`.itablink`** section: encrypted (interface method tables)
 - **pclntab names:** Type name strings encrypted via mprotect + XOR
 
 **Go 1.27 limit:** Go 1.27 binaries have no `.typelink` or `.itablink` section and use a pclntab header that this package does not recognise, so none of the three steps above takes effect.
@@ -536,6 +536,8 @@ Use the first of these that fits:
 3. **The value must be in the binary.** Treat it as public for anyone who has the binary. `strenc.Pool.Use` wipes the plaintext after use, but the key is in the binary too.
 
 In the same test, patterns 1 and 2 left no copy of the secret in writable memory at exit.
+
+To keep a value that you loaded, put it in a `pageman.SecureBuffer` and read it only inside `Access`. Keep it as `[]byte`: a string copy stays in memory.
 
 A Go string cannot be wiped, so every string that the transformer decrypts stays in memory. The transformer decrypts a `const` where the code uses it, but a package `var` at program start. `pkg/antidebug` and `pkg/antidbi` make a debugger harder to attach, but an attacker can patch them out.
 

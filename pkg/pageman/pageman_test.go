@@ -147,16 +147,3 @@ func TestGuardStopWithoutStart(t *testing.T) {
 	g := NewGuard(50 * time.Millisecond)
 	g.Stop() // must not panic
 }
-
-func TestRotateUnrotateRoundtrip(t *testing.T) {
-	cases := []byte{0x00, 0xFF, 0xAA, 0x55, 0x01, 0x80}
-	for pos := 0; pos < 8; pos++ {
-		for _, in := range cases {
-			rot := rotateKey(in, pos)
-			back := unrotateKey(rot, pos)
-			if back != in {
-				t.Errorf("rotate/unrotate for pos=%d input=0x%02X: got 0x%02X", pos, in, back)
-			}
-		}
-	}
-}

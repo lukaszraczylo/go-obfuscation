@@ -1,7 +1,7 @@
+// Package pageman keeps values encrypted in memory while they are not in use.
 package pageman
 
 import (
-	"crypto/rand"
 	"errors"
 	"sync"
 	"time"
@@ -13,28 +13,27 @@ var (
 	ErrClosed          = errors.New("pageman: buffer closed")
 )
 
+// SecureBuffer keeps a value encrypted in memory except while it is in use. It
+// defeats a search of a memory image, not a debugger on the running process.
 type SecureBuffer struct {
-	mu         sync.Mutex
+	lastAccess time.Time
+	seal       sealer
 	data       []byte
 	encrypted  []byte
-	key        [32]byte
+	autoLock   time.Duration
+	mu         sync.Mutex
 	locked     bool
 	closed     bool
-	lastAccess time.Time
-	autoLock   time.Duration
 }
 
 func NewSecureBuffer(initialData []byte, autoLock time.Duration) *SecureBuffer {
 	sb := &SecureBuffer{
 		data:       make([]byte, len(initialData)),
+		seal:       newSealer(),
 		autoLock:   autoLock,
 		lastAccess: time.Now(),
 	}
 	copy(sb.data, initialData)
-
-	if _, err := rand.Read(sb.key[:]); err != nil {
-		panic("pageman: failed to generate key: " + err.Error())
-	}
 
 	sb.encryptInPlace()
 	sb.locked = true
@@ -111,9 +110,9 @@ func (sb *SecureBuffer) Close() {
 		return
 	}
 
-	sb.zeroSlice(sb.data)
-	sb.zeroSlice(sb.encrypted)
-	sb.zeroKey()
+	clear(sb.data)
+	clear(sb.encrypted)
+	sb.seal.wipe()
 	sb.data = nil
 	sb.encrypted = nil
 	sb.locked = true
@@ -175,16 +174,11 @@ func (sb *SecureBuffer) encryptInPlace() {
 		return
 	}
 
+	sb.seal.rekey()
 	sb.encrypted = make([]byte, len(sb.data))
-	for i, b := range sb.data {
-		sb.encrypted[i] = b ^ sb.key[i%32]
-	}
+	sb.seal.xor(sb.encrypted, sb.data)
 
-	for i := 0; i < 32; i++ {
-		sb.key[i] = rotateKey(sb.key[i], i)
-	}
-
-	sb.zeroSlice(sb.data)
+	clear(sb.data)
 	sb.data = nil
 }
 
@@ -193,37 +187,10 @@ func (sb *SecureBuffer) decryptInPlace() {
 		return
 	}
 
-	for i := 0; i < 32; i++ {
-		sb.key[i] = unrotateKey(sb.key[i], i)
-	}
-
 	sb.data = make([]byte, len(sb.encrypted))
-	for i, b := range sb.encrypted {
-		sb.data[i] = b ^ sb.key[i%32]
-	}
+	sb.seal.xor(sb.data, sb.encrypted)
 
-	sb.zeroSlice(sb.encrypted)
+	sb.seal.wipe()
+	clear(sb.encrypted)
 	sb.encrypted = nil
-}
-
-func (sb *SecureBuffer) zeroSlice(b []byte) {
-	for i := range b {
-		b[i] = 0
-	}
-}
-
-func (sb *SecureBuffer) zeroKey() {
-	for i := range sb.key {
-		sb.key[i] = 0
-	}
-}
-
-func rotateKey(b byte, pos int) byte {
-	shift := uint((pos*3 + 7) % 8)
-	return b<<shift | b>>(8-shift)
-}
-
-func unrotateKey(b byte, pos int) byte {
-	shift := uint((pos*3 + 7) % 8)
-	return b>>shift | b<<(8-shift)
 }
