@@ -452,7 +452,7 @@ Detects Dynamic Binary Instrumentation frameworks (Frida, DynamoRIO, Intel Pin).
 | Frida port | All | TCP connect to 127.0.0.1:27042 (Frida default) | Yes |
 | Thread names | Linux | Thread names equal to frida, gum-js-loop, linjector or pool-frida | Yes |
 | Temp files | Linux | Names in `/tmp` that start with frida-, linjector- or gum- | No |
-| Loaded images | Darwin | Checks DYLD_INSERT_LIBRARIES + scans lib dirs for Frida module file names, loaded or not | Yes |
+| Loaded images | Darwin | Checks DYLD_INSERT_LIBRARIES and the files mapped into this process for Frida, DynamoRIO and Pin module names. An installed module that is not loaded does not count | Yes |
 | Environment | Linux, Darwin | Module file names in LD_PRELOAD or DYLD_* values | Darwin only |
 
 Signatures match whole names, so a renamed module is not detected. `gmain` and `gdbus` are not signatures, because every GLib program has threads with those names. `AntiAttach` leaves out the `/tmp` scan, because any local user can create a matching file. There is no Mach port probe: it needs cgo. On Windows only the port probe runs.
