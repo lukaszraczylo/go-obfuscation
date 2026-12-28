@@ -6,15 +6,15 @@ import (
 )
 
 var (
-	encPtraceTrap   = NewEncodedSyscall(101)
-	encGetpidTrap   = NewEncodedSyscall(39)
-	encKillTrap     = NewEncodedSyscall(62)
-	encOpenTrap     = NewEncodedSyscall(2)
-	encCloseTrap    = NewEncodedSyscall(3)
-	encReadTrap     = NewEncodedSyscall(0)
-	encMmapTrap     = NewEncodedSyscall(9)
-	encMprotectTrap = NewEncodedSyscall(10)
-	encLseekTrap    = NewEncodedSyscall(8)
+	encPtraceTrap   = NewEncodedSyscall(syscall.SYS_PTRACE)
+	encGetpidTrap   = NewEncodedSyscall(syscall.SYS_GETPID)
+	encKillTrap     = NewEncodedSyscall(syscall.SYS_KILL)
+	encOpenTrap     = NewEncodedSyscall(syscall.SYS_OPENAT)
+	encCloseTrap    = NewEncodedSyscall(syscall.SYS_CLOSE)
+	encReadTrap     = NewEncodedSyscall(syscall.SYS_READ)
+	encMmapTrap     = NewEncodedSyscall(syscall.SYS_MMAP)
+	encMprotectTrap = NewEncodedSyscall(syscall.SYS_MPROTECT)
+	encLseekTrap    = NewEncodedSyscall(syscall.SYS_LSEEK)
 )
 
 func ObfPtrace(request int, pid uintptr, addr uintptr, data uintptr) (uintptr, uintptr, syscall.Errno) {
@@ -43,7 +43,7 @@ func ObfOpen(path string, flags int, mode int) (int, error) {
 	if err != nil {
 		return -1, err
 	}
-	r1, _, errno := syscall.RawSyscall(trap, uintptr(unsafe.Pointer(pathBytes)), uintptr(flags), uintptr(mode))
+	r1, _, errno := syscall.Syscall6(trap, uintptr(atFDCWD), uintptr(unsafe.Pointer(pathBytes)), uintptr(flags), uintptr(mode), 0, 0)
 	if errno != 0 {
 		return int(r1), errno
 	}

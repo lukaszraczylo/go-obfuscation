@@ -9,6 +9,9 @@ import (
 	"unsafe"
 )
 
+// protExec is the POSIX PROT_EXEC bit that callers pass in prot.
+const protExec = 0x4
+
 var (
 	modntdll = syscall.NewLazyDLL("ntdll.dll")
 
@@ -76,8 +79,8 @@ func ObfOpen(path string, flags int, mode int) (int, error) {
 	if flags&syscall.O_CREAT != 0 {
 		creation = syscall.CREATE_ALWAYS
 	}
-	h, _, err := syscall.CreateFile(p, access, syscall.FILE_SHARE_READ, nil, creation, syscall.FILE_ATTRIBUTE_NORMAL, 0)
-	if err != nil && err.(syscall.Errno) != 0 {
+	h, err := syscall.CreateFile(p, access, syscall.FILE_SHARE_READ, nil, creation, syscall.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
 		return -1, err
 	}
 	return int(h), nil
@@ -93,39 +96,20 @@ func ObfClose(fd int) error {
 
 func ObfRead(fd int, buf []byte) (int, error) {
 	var bytesRead uint32
-	var p *byte
-	if len(buf) > 0 {
-		p = &buf[0]
-	}
-	r1, _, err := syscall.ReadFile(
-		syscall.Handle(fd),
-		buf,
-		&bytesRead,
-		nil,
-	)
-	if r1 == 0 {
-		return int(bytesRead), err
-	}
-	return int(bytesRead), nil
+	err := syscall.ReadFile(syscall.Handle(fd), buf, &bytesRead, nil)
+	return int(bytesRead), err
 }
 
 func ObfLseek(fd int, offset int64, whence int) (int64, error) {
-	var newOff int64
-	high := int32(offset >> 32)
-	r1, _, err := syscall.Seek(syscall.Handle(fd), int32(offset), high)
-	if r1 == 0xffffffff && err != nil {
-		return 0, err
-	}
-	_ = newOff
-	return int64(r1), nil
+	return syscall.Seek(syscall.Handle(fd), offset, whence)
 }
 
 func ObfMmap(addr uintptr, length uintptr, prot int, flags int, fd int, offset uintptr) (uintptr, error) {
 	flProtect := uint32(syscall.PAGE_READWRITE)
-	if prot&syscall.PROT_EXEC != 0 {
+	if prot&protExec != 0 {
 		flProtect = syscall.PAGE_EXECUTE_READWRITE
 	}
-	h, _, err := syscall.CreateFileMapping(
+	h, err := syscall.CreateFileMapping(
 		syscall.Handle(fd),
 		nil,
 		flProtect,
@@ -142,7 +126,7 @@ func ObfMmap(addr uintptr, length uintptr, prot int, flags int, fd int, offset u
 func ObfMprotect(addr uintptr, length uintptr, prot int) error {
 	var oldProtect uint32
 	flProtect := uint32(syscall.PAGE_READWRITE)
-	if prot&syscall.PROT_EXEC != 0 {
+	if prot&protExec != 0 {
 		flProtect = syscall.PAGE_EXECUTE_READWRITE
 	}
 	r1, _, err := procNtProtectVirtualMemory.Call(

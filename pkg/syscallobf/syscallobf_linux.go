@@ -4,7 +4,6 @@ package syscallobf
 
 import (
 	"crypto/rand"
-	"runtime"
 	"syscall"
 	"unsafe"
 )
@@ -28,19 +27,11 @@ func init() {
 		panic("syscallobf: failed to generate random key: " + err.Error())
 	}
 
-	if runtime.GOARCH == "arm64" {
-		obfOpenat = encode(56, key)
-		obfRead = encode(63, key)
-		obfWrite = encode(64, key)
-		obfClose = encode(57, key)
-		obfMprotect = encode(226, key)
-	} else {
-		obfOpenat = encode(257, key)
-		obfRead = encode(0, key)
-		obfWrite = encode(1, key)
-		obfClose = encode(3, key)
-		obfMprotect = encode(10, key)
-	}
+	obfOpenat = encode(syscall.SYS_OPENAT, key)
+	obfRead = encode(syscall.SYS_READ, key)
+	obfWrite = encode(syscall.SYS_WRITE, key)
+	obfClose = encode(syscall.SYS_CLOSE, key)
+	obfMprotect = encode(syscall.SYS_MPROTECT, key)
 }
 
 //go:nosplit
@@ -49,11 +40,13 @@ func OpenFile(path string, flags int, mode uint32) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	r1, _, errno := syscall.Syscall(
+	r1, _, errno := syscall.Syscall6(
 		obfOpenat.Num(),
 		uintptr(atFDCWD),
 		uintptr(unsafe.Pointer(p)),
-		uintptr(flags)|uintptr(mode),
+		uintptr(flags),
+		uintptr(mode),
+		0, 0,
 	)
 	if errno != 0 {
 		return int(r1), errno

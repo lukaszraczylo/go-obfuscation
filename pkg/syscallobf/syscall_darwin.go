@@ -26,15 +26,15 @@ func init() {
 		panic("syscallobf: failed to generate random key: " + err.Error())
 	}
 
-	obfPtraceTrap = encode(0x200001A, key)
-	obfGetpidTrap = encode(0x2000027, key)
-	obfKillTrap = encode(0x2000025, key)
-	obfOpenTrap = encode(0x2000005, key)
-	obfCloseTrap = encode(0x2000006, key)
-	obfReadTrap = encode(0x2000003, key)
-	obfLseekTrap = encode(0x20000C7, key)
-	obfMmapTrap = encode(0x20000C5, key)
-	obfMprotectTrap = encode(0x200004A, key)
+	obfPtraceTrap = encode(syscall.SYS_PTRACE, key)
+	obfGetpidTrap = encode(syscall.SYS_GETPID, key)
+	obfKillTrap = encode(syscall.SYS_KILL, key)
+	obfOpenTrap = encode(syscall.SYS_OPEN, key)
+	obfCloseTrap = encode(syscall.SYS_CLOSE, key)
+	obfReadTrap = encode(syscall.SYS_READ, key)
+	obfLseekTrap = encode(syscall.SYS_LSEEK, key)
+	obfMmapTrap = encode(syscall.SYS_MMAP, key)
+	obfMprotectTrap = encode(syscall.SYS_MPROTECT, key)
 }
 
 func ObfPtrace(request int, pid uintptr, addr uintptr, data uintptr) (uintptr, uintptr, syscall.Errno) {
