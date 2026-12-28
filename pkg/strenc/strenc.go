@@ -105,26 +105,27 @@ func (p *Pool) GetString(index int) string {
 	return string(pt)
 }
 
-func (p *Pool) GetStringZero(index int, fn func(string)) {
+// Use decrypts an entry, passes it to fn and wipes it when fn returns or
+// panics. fn must not keep the slice. A copy that fn makes, for example a string,
+// is not wiped, and a debugger can still read the value while fn runs.
+func (p *Pool) Use(index int, fn func([]byte)) error {
 	pt, err := p.decryptAt(index)
 	if err != nil {
-		fn("")
-		return
+		return err
 	}
+	defer clear(pt)
+	fn(pt)
+	return nil
+}
 
-	buf := make([]byte, len(pt))
-	copy(buf, pt)
-	s := string(buf)
-
-	for i := range pt {
-		pt[i] = 0
-	}
-
+// GetStringZero passes the entry to fn as a string. The string cannot be wiped
+// and stays in memory, so use Use for a secret.
+//
+// Deprecated: the name promises a wipe that a Go string does not allow.
+func (p *Pool) GetStringZero(index int, fn func(string)) {
+	var s string
+	_ = p.Use(index, func(b []byte) { s = string(b) }) // fn gets "" on error
 	fn(s)
-
-	for i := range buf {
-		buf[i] = 0
-	}
 }
 
 func EncryptEntry(plaintext string, key [32]byte, iv [16]byte) Entry {
