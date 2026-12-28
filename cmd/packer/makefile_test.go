@@ -12,8 +12,15 @@ import (
 
 const repoRoot = "../.."
 
-// buildStub makes the fake emit a real executable that holds no scanned marker.
-const buildStub = `go build -buildvcs=false -o "$out" ./cmd/inthash`
+// buildStub returns a fake garble step that emits a real executable with the given main body.
+func buildStub(t *testing.T, body string) string {
+	t.Helper()
+	src := filepath.Join(t.TempDir(), "main.go")
+	if err := os.WriteFile(src, []byte("package main\n\nimport \"os\"\n\nfunc main() { "+body+" }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return `go build -buildvcs=false -o "$out" '` + src + `'`
+}
 
 func makeObfuscated(t *testing.T, fakeGarble string) (string, error) {
 	t.Helper()
@@ -40,7 +47,7 @@ func makeObfuscated(t *testing.T, fakeGarble string) (string, error) {
 }
 
 func TestMakeObfuscatedFailsOnSecretLeak(t *testing.T) {
-	out, err := makeObfuscated(t, buildStub+` && printf '\nsuper-secret\n' >> "$out"`)
+	out, err := makeObfuscated(t, buildStub(t, "os.Exit(0)")+` && printf '\nsuper-secret\n' >> "$out"`)
 	if err == nil || !strings.Contains(out, "LEAKED: super-secret") {
 		t.Fatalf("want a failed build that names the leak, got err=%v\n%s", err, out)
 	}
@@ -54,8 +61,15 @@ func TestMakeObfuscatedFailsWhenHashFails(t *testing.T) {
 }
 
 func TestMakeObfuscatedPassesCleanBinary(t *testing.T) {
-	out, err := makeObfuscated(t, buildStub)
+	out, err := makeObfuscated(t, buildStub(t, "os.Exit(0)"))
 	if err != nil || !strings.Contains(out, "NOT embedded") {
 		t.Fatalf("want success and a not-embedded notice, got err=%v\n%s", err, out)
+	}
+}
+
+func TestMakeObfuscatedFailsWhenBinaryDoesNotRun(t *testing.T) {
+	out, err := makeObfuscated(t, buildStub(t, "os.Exit(3)"))
+	if err == nil || !strings.Contains(out, "does not run") {
+		t.Fatalf("want a failed build at the smoke run, got err=%v\n%s", err, out)
 	}
 }

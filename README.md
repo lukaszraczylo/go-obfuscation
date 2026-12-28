@@ -38,7 +38,7 @@ Source Code
 
 ```bash
 # Prerequisites
-go install mvdan.cc/garble@v0.18.0
+go install mvdan.cc/garble@6ee5eb1c7cfa
 
 # Build and compare normal vs obfuscated
 make compare
@@ -643,7 +643,7 @@ Note: `make vet` runs `go vet -unsafeptr=false` — a legitimate `uintptr→poin
 ## Requirements
 
 - Go 1.27+. Tested on darwin/arm64, linux/amd64 and linux/arm64; windows/amd64 and darwin/amd64 are compile-checked only
-- `garble` v0.18.0 (`go install mvdan.cc/garble@v0.18.0`)
+- `garble` at commit `6ee5eb1c7cfa` (`go install mvdan.cc/garble@6ee5eb1c7cfa`), tested on darwin/arm64 with Go 1.27.5. With release v0.18.0 the binary crashes at start.
 - No external Go dependencies (stdlib only)
 
 ## Limitations

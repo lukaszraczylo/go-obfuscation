@@ -77,6 +77,14 @@ obfuscated: transformer
 	@echo "Function names visible:"
 	@nm $(BINARY_GARBLE) 2>/dev/null | grep -c "main\." || echo "  0 (good)"
 	@echo ""
+	@echo "=== Smoke run ==="
+	@if [ "$$(go env GOOS)/$$(go env GOARCH)" = "$$(go env GOHOSTOS)/$$(go env GOHOSTARCH)" ]; then \
+		./$(BINARY_GARBLE) >/dev/null || { echo "ERROR: $(BINARY_GARBLE) does not run" >&2; exit 1; }; \
+		echo "  runs"; \
+	else \
+		echo "  skipped: cross build"; \
+	fi
+	@echo ""
 	@echo "=== Done. Binary: $(BINARY_GARBLE) ==="
 
 inthash:
