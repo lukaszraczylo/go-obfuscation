@@ -2,6 +2,7 @@ package antire
 
 import (
 	"log"
+	"maps"
 	"os"
 	"runtime"
 	"sync/atomic"
@@ -49,8 +50,11 @@ var (
 	policyMu atomic.Pointer[map[Severity]Action]
 )
 
+// SetPolicy overrides DefaultPolicy. A severity absent from p keeps its default.
 func SetPolicy(p map[Severity]Action) {
-	policyMu.Store(&p)
+	merged := maps.Clone(DefaultPolicy)
+	maps.Copy(merged, p)
+	policyMu.Store(&merged)
 }
 
 func getPolicy() map[Severity]Action {
