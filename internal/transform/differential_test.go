@@ -16,6 +16,7 @@ import (
 const (
 	defaultSeeds = 8
 	passSeeds    = 3
+	demoSeeds    = 30
 	runTimeout   = 30 * time.Second
 )
 
@@ -50,16 +51,23 @@ func writeFile(t *testing.T, path, content string) {
 	}
 }
 
+// buildPrograms compiles every program under mod/tree and returns the binary directory.
+func buildPrograms(t *testing.T, mod, tree string) string {
+	t.Helper()
+	bin := t.TempDir()
+	cmd := exec.Command("go", "build", "-buildvcs=false", "-o", bin+string(filepath.Separator), "./"+tree+"/...") //nolint:gosec // paths that the test creates
+	cmd.Dir = mod
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build %s: %v\n%s", tree, err, out)
+	}
+	return bin
+}
+
 // buildAndRun builds every program under mod/tree and returns what each prints
 // and how it exits.
 func buildAndRun(t *testing.T, mod, tree string) map[string]string {
 	t.Helper()
-	bin := t.TempDir()
-	build := exec.Command("go", "build", "-buildvcs=false", "-o", bin+string(filepath.Separator), "./"+tree+"/...") //nolint:gosec // paths that the test creates
-	build.Dir = mod
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build %s: %v\n%s", tree, err, out)
-	}
+	bin := buildPrograms(t, mod, tree)
 	entries, err := os.ReadDir(bin)
 	if err != nil {
 		t.Fatal(err)
@@ -137,6 +145,24 @@ func TestDifferentialSinglePass(t *testing.T) {
 				config.BuildSeed = int64(seed)
 				compare(t, mod, want, config)
 			}
+		})
+	}
+}
+
+// TestDemoAppCompiles covers the program that `make obfuscated` transforms. Its
+// output depends on the clock, so the test only builds it.
+func TestDemoAppCompiles(t *testing.T) {
+	mod := newModule(t, "../../cmd/demoapp")
+	for seed := 1; seed <= seeds(demoSeeds); seed++ {
+		t.Run("seed="+strconv.Itoa(seed), func(t *testing.T) {
+			t.Parallel()
+			config := DefaultConfig()
+			config.BuildSeed = int64(seed)
+			tree := "out" + strconv.Itoa(seed)
+			if err := New(config).TransformDir(filepath.Join(mod, "src"), filepath.Join(mod, tree)); err != nil {
+				t.Fatalf("transform: %v", err)
+			}
+			buildPrograms(t, mod, tree)
 		})
 	}
 }
