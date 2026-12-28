@@ -1,0 +1,7 @@
+base: main
+gates:
+  - "go build ./..."
+  - "go vet -unsafeptr=false ./..."
+  - "go test ./..."
+shared: ["README.md"]
+gate_timeout: 15m
