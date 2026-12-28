@@ -1,3 +1,4 @@
+// Package antidbi detects dynamic binary instrumentation frameworks.
 package antidbi
 
 func Check() bool {

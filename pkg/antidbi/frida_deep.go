@@ -7,7 +7,6 @@ import (
 
 var fridaMemorySignatures = []string{
 	"frida-agent",
-	"gmain",
 	"gum-js-loop",
 	"linjector",
 	"frida-gadget",
@@ -22,9 +21,9 @@ var fridaPipeSignatures = []string{
 	"gum-",
 }
 
+// gmain and gdbus are absent: every GLib program has threads with those names.
 var fridaThreadSignatures = []string{
-	"gmain",
-	"gdbus",
+	"frida",
 	"gum-js-loop",
 	"linjector",
 }

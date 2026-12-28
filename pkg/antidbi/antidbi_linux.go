@@ -3,7 +3,6 @@
 package antidbi
 
 import (
-	"net"
 	"os"
 	"strings"
 	"syscall"
@@ -24,41 +23,47 @@ var socketSignatures = []string{
 	"linjector",
 }
 
-var threadSignatures = []string{
-	"gmain",
-	"frida",
-}
-
 var linuxEnvSignatures = []string{
 	"frida",
 	"dynamorio",
 	"pin",
 }
 
+// atFDCWD is AT_FDCWD, which the syscall package does not export.
+var atFDCWD = -100
+
+// readFileSyscall reads to EOF: procfs returns about a page per read call.
 func readFileSyscall(path string) ([]byte, error) {
-	pathBytes := append([]byte(path), 0)
-	fd, _, errno := syscall.RawSyscall(
-		uintptr(syscall.SYS_OPEN),
-		uintptr(unsafe.Pointer(&pathBytes[0])),
-		uintptr(syscall.O_RDONLY),
-		0,
+	pathPtr, err := syscall.BytePtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+	fd, _, errno := syscall.Syscall6(
+		syscall.SYS_OPENAT,
+		uintptr(atFDCWD),
+		uintptr(unsafe.Pointer(pathPtr)),
+		uintptr(syscall.O_RDONLY|syscall.O_CLOEXEC),
+		0, 0, 0,
 	)
-	if fd == ^uintptr(0) || fd >= 0x7fffffffffff {
+	if errno != 0 {
 		return nil, errno
 	}
 	defer syscall.Close(int(fd))
 
+	var out []byte
 	buf := make([]byte, 64*1024)
-	n, _, errno := syscall.RawSyscall(
-		uintptr(syscall.SYS_READ),
-		fd,
-		uintptr(unsafe.Pointer(&buf[0])),
-		uintptr(len(buf)),
-	)
-	if n == ^uintptr(0) || n >= 0x7fffffffffff {
-		return nil, errno
+	for {
+		n, err := syscall.Read(int(fd), buf)
+		switch {
+		case err == syscall.EINTR:
+			continue
+		case err != nil:
+			return nil, err
+		case n == 0:
+			return out, nil
+		}
+		out = append(out, buf[:n]...)
 	}
-	return buf[:n], nil
 }
 
 func checkMemoryMaps() bool {
@@ -89,42 +94,8 @@ func checkUnixSockets() bool {
 	return false
 }
 
-func checkFridaPort() bool {
-	conn, err := net.DialTimeout("tcp", "127.0.0.1:27042", 200*time.Millisecond)
-	if err != nil {
-		return false
-	}
-	conn.Close()
-	return true
-}
-
 func checkThreadNames() bool {
-	data, err := readFileSyscall("/proc/self/task")
-	if err != nil {
-		return false
-	}
-
-	lines := strings.Split(string(data), "\n")
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" || line == "." || line == ".." {
-			continue
-		}
-
-		commPath := "/proc/self/task/" + line + "/comm"
-		comm, err := readFileSyscall(commPath)
-		if err != nil {
-			continue
-		}
-
-		name := strings.TrimSpace(string(comm))
-		for _, sig := range threadSignatures {
-			if strings.Contains(name, sig) {
-				return true
-			}
-		}
-	}
-	return false
+	return ScanThreadsForFrida()
 }
 
 func checkLoadedImages() bool {
@@ -156,11 +127,18 @@ func checkEnvironment() bool {
 	return false
 }
 
+// attachDetected is what AntiAttach exits on. It leaves out the /tmp scan of
+// Check, because any local user can create a matching file there.
+func attachDetected() bool {
+	return checkMemoryMaps() || ScanMemoryMapsForFrida() || checkUnixSockets() ||
+		checkFridaPort() || checkThreadNames()
+}
+
 func AntiAttach() {
 	go func() {
 		for {
 			time.Sleep(500 * time.Millisecond)
-			if checkMemoryMaps() || checkUnixSockets() || checkFridaPort() || checkThreadNames() {
+			if attachDetected() {
 				syscall.Exit(66)
 			}
 		}

@@ -3,12 +3,10 @@
 package antidbi
 
 import (
-	"net"
 	"os"
 	"strings"
 	"syscall"
 	"time"
-	"unsafe"
 )
 
 var dylibSignatures = []string{
@@ -23,12 +21,6 @@ var dylibSearchPaths = []string{
 	"/Library/Frameworks/",
 }
 
-var machPortSignatures = []string{
-	"re.frida.server",
-	"re.frida.agent",
-	"linjector",
-}
-
 var darwinEnvSignatures = []string{
 	"frida",
 	"frida-agent",
@@ -41,15 +33,6 @@ func checkMemoryMaps() bool {
 
 func checkUnixSockets() bool {
 	return false
-}
-
-func checkFridaPort() bool {
-	conn, err := net.DialTimeout("tcp", "127.0.0.1:27042", 200*time.Millisecond)
-	if err != nil {
-		return false
-	}
-	conn.Close()
-	return true
 }
 
 func checkThreadNames() bool {
@@ -85,37 +68,9 @@ func checkLoadedImages() bool {
 	return false
 }
 
+// checkMachPorts reports nothing: a Mach port lookup needs libSystem through
+// cgo, and a raw Mach trap kills the process with SIGSYS.
 func checkMachPorts() bool {
-	taskSelf := machTaskSelf()
-	if taskSelf == 0 {
-		return false
-	}
-
-	var bootstrapPort uint32
-	ret, _, _ := syscall.Syscall(
-		uintptr(0x1000000+45),
-		uintptr(taskSelf),
-		uintptr(unsafe.Pointer(&bootstrapPort)),
-		0,
-	)
-	if ret != 0 || bootstrapPort == 0 {
-		return false
-	}
-
-	for _, portName := range machPortSignatures {
-		cname := append([]byte(portName), 0)
-		var port uint32
-		ret, _, _ := syscall.Syscall(
-			uintptr(0x2000000+410),
-			uintptr(unsafe.Pointer(&cname[0])),
-			uintptr(unsafe.Pointer(&port)),
-			0,
-		)
-		if ret == 0 && port != 0 {
-			return true
-		}
-	}
-
 	return false
 }
 
@@ -142,16 +97,6 @@ func checkEnvironment() bool {
 	}
 
 	return false
-}
-
-func machTaskSelf() uint32 {
-	ret, _, _ := syscall.Syscall(
-		uintptr(0x1000000+28),
-		0,
-		0,
-		0,
-	)
-	return uint32(ret)
 }
 
 func AntiAttach() {
