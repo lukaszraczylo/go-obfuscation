@@ -457,15 +457,15 @@ Detects Dynamic Binary Instrumentation frameworks (Frida, DynamoRIO, Intel Pin).
 
 | Method | Platform | Description | `AntiAttach` |
 |--------|----------|-------------|--------------|
-| Memory maps | Linux | Scans `/proc/self/maps` for frida-agent, frida-gadget, frida:rpc, linjector, dynamorio, libpin | Yes |
-| Unix sockets | Linux | Scans `/proc/net/unix` for frida/linjector entries | Yes |
+| Memory maps | Linux | Mapped file names in `/proc/self/maps`: frida-agent, frida-gadget, libdynamorio, Pin (`pinbin`, `libpin3*`, `libpindwarf`), `linjector-*` | Yes |
+| Unix sockets | Linux | Socket names in `/proc/net/unix` (system-wide) whose last element starts with `frida-`, `linjector-` or `re.frida.` | Yes |
 | Frida port | All | TCP connect to 127.0.0.1:27042 (Frida default) | Yes |
-| Thread names | Linux | Reads `/proc/self/task/*/comm` for frida, gum-js-loop, linjector | Yes |
+| Thread names | Linux | Thread names equal to frida, gum-js-loop, linjector or pool-frida | Yes |
 | Temp files | Linux | Names in `/tmp` that start with frida-, linjector- or gum- | No |
-| Loaded images | Darwin | Checks DYLD_INSERT_LIBRARIES + scans lib dirs for frida dylibs | Yes |
-| Environment | Linux, Darwin | Checks LD_PRELOAD or DYLD_* values | Darwin only |
+| Loaded images | Darwin | Checks DYLD_INSERT_LIBRARIES + scans lib dirs for Frida module file names, loaded or not | Yes |
+| Environment | Linux, Darwin | Module file names in LD_PRELOAD or DYLD_* values | Darwin only |
 
-`gmain` and `gdbus` are not signatures, because every GLib program has threads with those names. `AntiAttach` leaves out the `/tmp` scan, because any local user can create a matching file. There is no Mach port probe: it needs cgo. On Windows only the port probe runs.
+Signatures match whole names, so a renamed module is not detected. `gmain` and `gdbus` are not signatures, because every GLib program has threads with those names. `AntiAttach` leaves out the `/tmp` scan, because any local user can create a matching file. There is no Mach port probe: it needs cgo. On Windows only the port probe runs.
 
 `AntiAttach()` polls every 500ms and exits with code 66 on detection.
 

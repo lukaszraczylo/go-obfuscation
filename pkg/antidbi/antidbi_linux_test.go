@@ -67,6 +67,17 @@ func TestMemoryMapsBeyondFirstPage(t *testing.T) {
 	}
 }
 
+// libpinyin is a common input method library, not Intel Pin.
+func TestLegitimateLibraryNames(t *testing.T) {
+	if attachDetected() {
+		t.Skip("test process already matches a signature")
+	}
+	mapFile(t, filepath.Join(t.TempDir(), "libpinyin.so.13"))
+	if checkMemoryMaps() || ScanMemoryMapsForFrida() || attachDetected() {
+		t.Error("libpinyin reported as instrumentation")
+	}
+}
+
 // withThreadName runs fn while a thread of this process carries name.
 func withThreadName(t *testing.T, name string, fn func()) {
 	t.Helper()
@@ -97,10 +108,10 @@ func TestThreadNames(t *testing.T) {
 	if attachDetected() || Check() {
 		t.Skip("test process already matches a signature")
 	}
-	for _, name := range []string{"gmain", "gdbus"} {
+	for _, name := range []string{"gmain", "gdbus", "fridayreport", "frida-exporter"} {
 		withThreadName(t, name, func() {
 			if attachDetected() || Check() {
-				t.Errorf("normal GLib thread %q reported", name)
+				t.Errorf("legitimate thread %q reported", name)
 			}
 		})
 	}

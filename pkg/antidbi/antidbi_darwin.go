@@ -4,27 +4,14 @@ package antidbi
 
 import (
 	"os"
-	"strings"
 	"syscall"
 	"time"
 )
-
-var dylibSignatures = []string{
-	"frida-agent",
-	"frida-gadget",
-	"frida-tracer",
-}
 
 var dylibSearchPaths = []string{
 	"/usr/local/lib/",
 	"/usr/lib/",
 	"/Library/Frameworks/",
-}
-
-var darwinEnvSignatures = []string{
-	"frida",
-	"frida-agent",
-	"frida-gadget",
 }
 
 func checkMemoryMaps() bool {
@@ -40,14 +27,8 @@ func checkThreadNames() bool {
 }
 
 func checkLoadedImages() bool {
-	dyld := os.Getenv("DYLD_INSERT_LIBRARIES")
-	if dyld != "" {
-		lower := strings.ToLower(dyld)
-		for _, sig := range dylibSignatures {
-			if strings.Contains(lower, sig) {
-				return true
-			}
-		}
+	if envHasDBI(os.Getenv("DYLD_INSERT_LIBRARIES")) {
+		return true
 	}
 
 	for _, dir := range dylibSearchPaths {
@@ -56,11 +37,8 @@ func checkLoadedImages() bool {
 			continue
 		}
 		for _, entry := range entries {
-			name := strings.ToLower(entry.Name())
-			for _, sig := range dylibSignatures {
-				if strings.Contains(name, sig) {
-					return true
-				}
+			if isDBIFile(entry.Name()) {
+				return true
 			}
 		}
 	}
@@ -84,15 +62,8 @@ func checkEnvironment() bool {
 	}
 
 	for _, v := range envVars {
-		val := os.Getenv(v)
-		if val == "" {
-			continue
-		}
-		lower := strings.ToLower(val)
-		for _, sig := range darwinEnvSignatures {
-			if strings.Contains(lower, sig) {
-				return true
-			}
+		if envHasDBI(os.Getenv(v)) {
+			return true
 		}
 	}
 

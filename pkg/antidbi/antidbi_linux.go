@@ -4,30 +4,10 @@ package antidbi
 
 import (
 	"os"
-	"strings"
 	"syscall"
 	"time"
 	"unsafe"
 )
-
-var dbiSignatures = []string{
-	"frida-agent",
-	"frida-gadget",
-	"dynamorio",
-	"libdynamorio",
-	"libpin",
-}
-
-var socketSignatures = []string{
-	"frida",
-	"linjector",
-}
-
-var linuxEnvSignatures = []string{
-	"frida",
-	"dynamorio",
-	"pin",
-}
 
 // atFDCWD is AT_FDCWD, which the syscall package does not export.
 var atFDCWD = -100
@@ -68,30 +48,12 @@ func readFileSyscall(path string) ([]byte, error) {
 
 func checkMemoryMaps() bool {
 	data, err := readFileSyscall("/proc/self/maps")
-	if err != nil {
-		return false
-	}
-	content := string(data)
-	for _, sig := range dbiSignatures {
-		if strings.Contains(content, sig) {
-			return true
-		}
-	}
-	return false
+	return err == nil && mapsHaveDBI(string(data))
 }
 
 func checkUnixSockets() bool {
 	data, err := readFileSyscall("/proc/net/unix")
-	if err != nil {
-		return false
-	}
-	content := string(data)
-	for _, sig := range socketSignatures {
-		if strings.Contains(content, sig) {
-			return true
-		}
-	}
-	return false
+	return err == nil && unixSocketsHaveDBI(string(data))
 }
 
 func checkThreadNames() bool {
@@ -114,14 +76,8 @@ func checkEnvironment() bool {
 	}
 
 	for _, v := range suspiciousVars {
-		val := strings.ToLower(os.Getenv(v))
-		if val == "" {
-			continue
-		}
-		for _, sig := range linuxEnvSignatures {
-			if strings.Contains(val, sig) {
-				return true
-			}
+		if envHasDBI(os.Getenv(v)) {
+			return true
 		}
 	}
 	return false

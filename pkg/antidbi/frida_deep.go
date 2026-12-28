@@ -2,18 +2,9 @@ package antidbi
 
 import (
 	"os"
+	"slices"
 	"strings"
 )
-
-var fridaMemorySignatures = []string{
-	"frida-agent",
-	"gum-js-loop",
-	"linjector",
-	"frida-gadget",
-	"frida:rpc",
-	"frida-agent-64.so",
-	"frida-agent-32.so",
-}
 
 var fridaPipeSignatures = []string{
 	"frida-",
@@ -21,25 +12,9 @@ var fridaPipeSignatures = []string{
 	"gum-",
 }
 
-// gmain and gdbus are absent: every GLib program has threads with those names.
-var fridaThreadSignatures = []string{
-	"frida",
-	"gum-js-loop",
-	"linjector",
-}
-
 func ScanMemoryMapsForFrida() bool {
 	data, err := os.ReadFile("/proc/self/maps")
-	if err != nil {
-		return false
-	}
-	content := string(data)
-	for _, sig := range fridaMemorySignatures {
-		if strings.Contains(content, sig) {
-			return true
-		}
-	}
-	return false
+	return err == nil && mapsHaveDBI(string(data))
 }
 
 func ScanNamedPipesForFrida() bool {
@@ -73,10 +48,8 @@ func ScanThreadsForFrida() bool {
 			continue
 		}
 		name := strings.TrimSpace(string(comm))
-		for _, sig := range fridaThreadSignatures {
-			if strings.Contains(name, sig) {
-				return true
-			}
+		if slices.Contains(dbiThreads, name) {
+			return true
 		}
 	}
 	return false
